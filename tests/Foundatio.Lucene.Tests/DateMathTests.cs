@@ -206,12 +206,18 @@ public class DateMathTests
     }
 
     [Theory]
-    [InlineData("12/31/9999")]
-    [InlineData("12/31/9999 00:00:00 +00:00")]
-    [InlineData("12/31/9999 00:00:00 +02:00")]
-    [InlineData("9999-12-31")]
-    [InlineData("9999-12-31+02:00")]
-    public void TryParse_UpperLimitRoundingOverflow_ReturnsFalseAndDefault(string expression)
+    [InlineData("12/31/9999", "9999-12-31T23:59:59.9999999+00:00")]
+    [InlineData("12/31/9999 00:00:00 +00:00", "9999-12-31T23:59:59.9999999+00:00")]
+    [InlineData("12/31/9999 00:00:00 +02:00", "9999-12-31T23:59:59.9999999+02:00")]
+    [InlineData("12/31/9999 00:00:00 -05:00", "9999-12-31T23:59:59.9999999+00:00")]
+    [InlineData("9999", "9999-12-31T23:59:59.9999999+00:00")]
+    [InlineData("9999-12", "9999-12-31T23:59:59.9999999+00:00")]
+    [InlineData("9999-12-31", "9999-12-31T23:59:59.9999999+00:00")]
+    [InlineData("9999-12-31T23:59:59", "9999-12-31T23:59:59.9999999+00:00")]
+    [InlineData("9999-12-31+02:00", "9999-12-31T23:59:59.9999999+02:00")]
+    [InlineData("9999-12-31-05:00", "9999-12-31T23:59:59.9999999+00:00")]
+    [InlineData("9999-12-31||/w", "9999-12-31T23:59:59.9999999+00:00")]
+    public void TryParse_UpperLimitPastLastDate_StopsAtLastDate(string expression, string expected)
     {
         // Act
         bool fixedOffsetSuccess = DateMath.TryParse(expression, Now, true, out var fixedOffsetResult);
@@ -219,12 +225,35 @@ public class DateMathTests
         bool systemClockSuccess = DateMath.TryParse(expression, TimeZoneInfo.Utc, true, out var systemClockResult);
 
         // Assert
-        Assert.False(fixedOffsetSuccess);
-        Assert.Equal(default, fixedOffsetResult);
-        Assert.False(timeZoneSuccess);
-        Assert.Equal(default, timeZoneResult);
-        Assert.False(systemClockSuccess);
-        Assert.Equal(default, systemClockResult);
+        Assert.True(fixedOffsetSuccess);
+        AssertDate(expected, fixedOffsetResult);
+        Assert.True(timeZoneSuccess);
+        AssertDate(expected, timeZoneResult);
+        Assert.True(systemClockSuccess);
+        AssertDate(expected, systemClockResult);
+    }
+
+    [Theory]
+    [InlineData("America/Chicago")]
+    [InlineData("Asia/Tokyo")]
+    public void TryParse_LastDateAsUpperLimitInTimeZone_IsAccepted(string timeZone)
+    {
+        bool success = DateMath.TryParse("9999-12-31", Now, TimeZoneInfo.FindSystemTimeZoneById(timeZone), true, out var result);
+
+        Assert.True(success);
+        Assert.Equal(DateTime.MaxValue, result.DateTime);
+    }
+
+    [Theory]
+    [InlineData("9999-12-31||+1d", true)]
+    [InlineData("9999-12-31||+1d", false)]
+    [InlineData("9999-12-31T23:00:00-05:00", false)]
+    public void TryParse_PastLastDateWithoutRounding_ReturnsFalseAndDefault(string expression, bool isUpperLimit)
+    {
+        bool success = DateMath.TryParse(expression, Now, isUpperLimit, out var result);
+
+        Assert.False(success);
+        Assert.Equal(default, result);
     }
 
     [Theory]

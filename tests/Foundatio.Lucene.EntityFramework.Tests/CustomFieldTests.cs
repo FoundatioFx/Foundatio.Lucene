@@ -136,6 +136,25 @@ public class CustomFieldTests : IDisposable
     }
 
     [Fact]
+    public void BuildFilter_WithDefaultCustomFieldTheValueDoesNotFit_SearchesTheOtherDefaultFields()
+    {
+        var options = Options with { DefaultFields = ["Name", "age"] };
+
+        Assert.Equal(["John"], Names("Jo", options: options));
+        Assert.Equal(["Jane"], Names("25", options: options));
+        Assert.Equal(["Bob", "Empty", "Jane"], Names("-Jo", options: options));
+        Assert.Equal(["John"], Names("Jo*", options: options));
+    }
+
+    [Fact]
+    public void BuildFilter_WithValueThatFitsNoDefaultCustomField_ThrowsValidationError()
+    {
+        var ex = Assert.Throws<QueryValidationException>(() => Names("old", options: Options with { DefaultFields = ["age", "score"] }));
+
+        Assert.Contains("not valid for any of the default fields (age, score)", ex.Message);
+    }
+
+    [Fact]
     public void BuildFilter_WithInvalidCustomFieldValue_ThrowsValidationError()
     {
         var ex = Assert.Throws<QueryValidationException>(() => Names("age:old"));

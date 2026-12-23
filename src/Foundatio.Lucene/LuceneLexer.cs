@@ -18,6 +18,7 @@ internal sealed class LuceneLexer
     private bool _inRange;
     private bool _inValue;
     private bool _expectModifierValue;
+    private int _fieldGroupDepth;
     private bool _expectComparisonValue;
 
     public LuceneLexer(ReadOnlyMemory<char> source)
@@ -86,9 +87,13 @@ internal sealed class LuceneLexer
                 _inValue = true;
                 return ConsumeSingleChar(TokenType.Colon, flags);
             case '(':
+                if (_inValue || _fieldGroupDepth > 0)
+                    _fieldGroupDepth++;
                 _inValue = false;
                 return ConsumeSingleChar(TokenType.LeftParen, flags);
             case ')':
+                if (_fieldGroupDepth > 0)
+                    _fieldGroupDepth--;
                 _inValue = false;
                 return ConsumeSingleChar(TokenType.RightParen, flags);
             case '[':
@@ -129,7 +134,7 @@ internal sealed class LuceneLexer
             return ConsumeChars(current == '&' ? TokenType.And : TokenType.Or, 2, flags);
         }
 
-        return ConsumeTerm(flags, _inValue ? TermMode.Value : TermMode.Query);
+        return ConsumeTerm(flags, _inValue ? TermMode.Value : _fieldGroupDepth > 0 ? TermMode.GroupValue : TermMode.Query);
     }
 
     private Token NextRangeToken(TokenFlags flags)
@@ -154,10 +159,14 @@ internal sealed class LuceneLexer
             case '.' when Peek(1) == '.':
                 return ConsumeChars(TokenType.RangeDots, 2, flags);
             case '(':
+                if (_fieldGroupDepth > 0)
+                    _fieldGroupDepth++;
                 _inRange = false;
                 return ConsumeSingleChar(TokenType.LeftParen, flags);
             case ')':
                 // An unclosed range must not swallow the rest of the query.
+                if (_fieldGroupDepth > 0)
+                    _fieldGroupDepth--;
                 _inRange = false;
                 _inValue = false;
                 return ConsumeSingleChar(TokenType.RightParen, flags);
@@ -174,6 +183,7 @@ internal sealed class LuceneLexer
     {
         Query,
         Value,
+        GroupValue,
         Range,
         Comparison
     }
@@ -218,6 +228,7 @@ internal sealed class LuceneLexer
                 TermMode.Range => IsRangeTermChar(c, _position),
                 TermMode.Comparison => IsComparisonTermChar(c, _position),
                 TermMode.Value => IsTermChar(c) || c == ':' && IsTimeColon(_position),
+                TermMode.GroupValue => IsTermChar(c) || c == ':' && IsTimeColon(_position) && QueryText.IsTimePrefix(source[start.._position]),
                 _ => IsTermChar(c)
             };
 
@@ -238,7 +249,7 @@ internal sealed class LuceneLexer
         int length = _position - start;
         var value = _source.Slice(start, length);
 
-        if (mode is TermMode.Query or TermMode.Value && (flags & TokenFlags.HasEscapes) == 0)
+        if (mode is TermMode.Query or TermMode.Value or TermMode.GroupValue && (flags & TokenFlags.HasEscapes) == 0)
         {
             var span = value.Span;
             if (span.SequenceEqual("AND"))

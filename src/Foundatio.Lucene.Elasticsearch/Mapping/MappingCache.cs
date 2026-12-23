@@ -28,6 +28,7 @@ internal sealed class MappingCache : IDisposable
     private readonly CancellationTokenSource _lifetime = new();
 
     private MappingSnapshot _snapshot;
+    private Exception? _loadException;
     private LoadOperation? _inFlightLoad;
     private long _snapshotVersion;
     private long _generation;
@@ -64,10 +65,14 @@ internal sealed class MappingCache : IDisposable
     /// <summary>The currently published mapping. Never null; read without locking.</summary>
     public MappingSnapshot Current => Volatile.Read(ref _snapshot);
 
+    /// <summary>Why the last load failed, or null when it returned a mapping or reported that there is none.</summary>
+    public Exception? LoadException => Volatile.Read(ref _loadException);
+
     /// <summary>
     /// Marks the current mapping as requiring a reload that bypasses the unmapped field throttle, and supersedes
     /// any load in flight so its result cannot be published. The previous mapping stays readable until the reload
-    /// completes, but it is no longer reused by revision and a failed reload discards it.
+    /// completes, but it is no longer reused by revision, and it is discarded when the server reports that there is no
+    /// mapping anymore.
     /// </summary>
     public void Invalidate()
     {
@@ -280,12 +285,12 @@ internal sealed class MappingCache : IDisposable
             return;
         }
 
-        FinalizeLoad(operation, null, null);
+        FinalizeLoad(operation, null, null, exception);
         if (exception is not OperationCanceledException || !_lifetime.IsCancellationRequested)
             _logger.LogError(exception, "Error getting server mapping: {Message}", exception.Message);
     }
 
-    private void FinalizeLoad(LoadOperation operation, TypeMapping? mapping, string? revision)
+    private void FinalizeLoad(LoadOperation operation, TypeMapping? mapping, string? revision, Exception? exception = null)
     {
         LoadResult result;
 
@@ -298,11 +303,12 @@ internal sealed class MappingCache : IDisposable
             }
             else if (mapping is null)
             {
-                // A failed reload of a loaded mapping keeps the last known good one. A failed (re)load of a mapping
-                // that must be reloaded, such as after an explicit refresh, falls back to the code mapping unless
-                // another load that could still succeed is in flight.
+                // A failed reload keeps the last known good mapping. When the server has no mapping, a mapping that must
+                // be reloaded, such as after an explicit refresh, falls back to the code mapping. So does a failed first
+                // load, unless another load that could still succeed is in flight.
                 RecordLoadAttempt();
-                if (current.RequiresLoad && (_inFlightLoad is null || ReferenceEquals(_inFlightLoad, operation)))
+                Volatile.Write(ref _loadException, exception);
+                if (current.RequiresLoad && (exception is null || !current.HasServerMapping) && (_inFlightLoad is null || ReferenceEquals(_inFlightLoad, operation)))
                     Volatile.Write(ref _snapshot, new MappingSnapshot(NextVersion(), SnapshotKind.Failed, hasServerMapping: false, _merge, null, CurrentUtc(), null));
 
                 result = LoadResult.Unavailable;
@@ -315,6 +321,7 @@ internal sealed class MappingCache : IDisposable
             else
             {
                 _lastPublishedLoad = operation.Id;
+                Volatile.Write(ref _loadException, null);
                 Volatile.Write(ref _snapshot, CreateLoadedSnapshot(current, mapping, revision));
                 if (operation.ArmThrottleOnSuccess)
                     RecordLoadAttempt();
@@ -418,7 +425,7 @@ internal enum SnapshotKind
     /// <summary>The server mapping was loaded, or the resolver has no server loader.</summary>
     Loaded,
 
-    /// <summary>The last load attempt failed; only the code mapping is available.</summary>
+    /// <summary>The last load attempt failed or found no mapping; only the code mapping is available.</summary>
     Failed
 }
 

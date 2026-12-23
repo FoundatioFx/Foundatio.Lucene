@@ -183,7 +183,7 @@ temperature:<-5
 created:>=2024-01-01T10:30:00
 ```
 
-Times such as `10:30:00` can be written without quotes in field values and ranges. A colon that isn't between digits ends the value, so `a:b:c` is an error.
+Times such as `10:30:00` can be written without quotes in field values, field groups (`time:(10:30:00 OR 11:15:00)`), and ranges. In a field group, escape a field name that is a number: `obj:(\404:x)`. A colon that isn't between digits ends the value, so `a:b:c` is an error.
 
 ## Special queries
 

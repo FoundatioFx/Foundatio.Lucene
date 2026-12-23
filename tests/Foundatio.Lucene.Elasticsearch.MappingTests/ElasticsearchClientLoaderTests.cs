@@ -106,7 +106,7 @@ public class ElasticsearchClientLoaderTests(ITestOutputHelper output) : MappingT
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Create_WithErrorResponse_TreatsServerMappingAsUnavailable(bool asynchronous)
+    public async Task Create_WithMissingIndex_TreatsFieldsAsUnmapped(bool asynchronous)
     {
         // Arrange
         var logger = new CapturingLogger();
@@ -125,6 +125,45 @@ public class ElasticsearchClientLoaderTests(ITestOutputHelper output) : MappingT
         Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("no such index [missing]"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Create_WithMissingIndexAndThrowingClient_TreatsFieldsAsUnmapped(bool asynchronous)
+    {
+        // Arrange
+        var client = CreateClient("""{ "error": { "type": "index_not_found_exception", "reason": "no such index [missing]" }, "status": 404 }""", 404, throwExceptions: true);
+        using var resolver = ElasticMappingResolver.Create(client, "missing", Logger);
+
+        // Act
+        var mapping = asynchronous
+            ? await resolver.GetMappingAsync("title", cancellationToken: TestCancellationToken)
+            : resolver.GetMapping("title");
+
+        // Assert
+        Assert.False(mapping.Found);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Create_WithErrorResponse_ThrowsInsteadOfTreatingFieldsAsUnmapped(bool asynchronous)
+    {
+        // Arrange
+        var logger = new CapturingLogger();
+        var client = CreateClient("""{ "error": { "type": "security_exception", "reason": "action is unauthorized" }, "status": 403 }""", 403);
+        using var resolver = ElasticMappingResolver.Create(client, "secured", logger);
+
+        // Act
+        var exception = asynchronous
+            ? await Record.ExceptionAsync(() => resolver.EnsureLoadedAsync(TestCancellationToken).AsTask())
+            : Record.Exception(() => resolver.GetMapping("title"));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
+        Assert.Contains("action is unauthorized", exception.InnerException?.Message);
+        Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Error && entry.Message.Contains("action is unauthorized"));
+    }
+
     [Fact]
     public void Create_WithEmptyResponse_TreatsServerMappingAsUnavailable()
     {
@@ -140,12 +179,13 @@ public class ElasticsearchClientLoaderTests(ITestOutputHelper output) : MappingT
         Assert.False(resolver.IsLoaded);
     }
 
-    private static ElasticsearchClient CreateClient(string responseBody, int statusCode, Action? onRequest = null)
+    private static ElasticsearchClient CreateClient(string responseBody, int statusCode, Action? onRequest = null, bool throwExceptions = false)
     {
         var headers = new Dictionary<string, IEnumerable<string>>(StringComparer.OrdinalIgnoreCase) { ["x-elastic-product"] = ["Elasticsearch"] };
         var invoker = new InMemoryRequestInvoker(Encoding.UTF8.GetBytes(responseBody), statusCode, null, "application/json", headers);
         var settings = new ElasticsearchClientSettings(new SingleNodePool(new Uri("http://localhost:9200")), invoker)
             .DisableDirectStreaming()
+            .ThrowExceptions(throwExceptions)
             .OnRequestCompleted(_ => onRequest?.Invoke());
 
         return new ElasticsearchClient(settings);

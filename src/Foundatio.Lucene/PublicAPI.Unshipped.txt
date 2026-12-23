@@ -450,6 +450,8 @@ Foundatio.Lucene.QueryValidationError.Code.get -> Foundatio.Lucene.QueryErrorCod
 Foundatio.Lucene.QueryValidationError.Code.init -> void
 Foundatio.Lucene.QueryValidationError.Deconstruct(out string! Message, out int Position, out Foundatio.Lucene.QueryErrorCode Code) -> void
 Foundatio.Lucene.QueryValidationError.Equals(Foundatio.Lucene.QueryValidationError? other) -> bool
+Foundatio.Lucene.QueryValidationError.Exception.get -> System.Exception?
+Foundatio.Lucene.QueryValidationError.Exception.init -> void
 Foundatio.Lucene.QueryValidationError.Message.get -> string!
 Foundatio.Lucene.QueryValidationError.Message.init -> void
 Foundatio.Lucene.QueryValidationError.Position.get -> int
@@ -478,6 +480,8 @@ Foundatio.Lucene.QueryValidationOptions.MaxIncludeDepth.get -> int
 Foundatio.Lucene.QueryValidationOptions.MaxIncludeDepth.set -> void
 Foundatio.Lucene.QueryValidationOptions.MaxIncludeExpansions.get -> int
 Foundatio.Lucene.QueryValidationOptions.MaxIncludeExpansions.set -> void
+Foundatio.Lucene.QueryValidationOptions.MaxResolverLookups.get -> int
+Foundatio.Lucene.QueryValidationOptions.MaxResolverLookups.set -> void
 Foundatio.Lucene.QueryValidationOptions.QueryValidationOptions() -> void
 Foundatio.Lucene.QueryValidationOptions.RestrictedFields.get -> System.Collections.Generic.ICollection<string!>!
 Foundatio.Lucene.QueryValidationOptions.RestrictedOperations.get -> System.Collections.Generic.ICollection<string!>!
@@ -776,6 +780,7 @@ static Foundatio.Lucene.ParseError.operator !=(Foundatio.Lucene.ParseError left,
 static Foundatio.Lucene.ParseError.operator ==(Foundatio.Lucene.ParseError left, Foundatio.Lucene.ParseError right) -> bool
 static Foundatio.Lucene.QueryOptionsBase.operator !=(Foundatio.Lucene.QueryOptionsBase? left, Foundatio.Lucene.QueryOptionsBase? right) -> bool
 static Foundatio.Lucene.QueryOptionsBase.operator ==(Foundatio.Lucene.QueryOptionsBase? left, Foundatio.Lucene.QueryOptionsBase? right) -> bool
+static Foundatio.Lucene.QueryParserBase<TContext>.EnsureLookupsAllowed(int count, string! kind, TContext! context) -> void
 static Foundatio.Lucene.QueryParserBase<TContext>.ParseQuery(string! query, TContext! context) -> Foundatio.Lucene.Ast.QueryDocument!
 static Foundatio.Lucene.QueryResult.Failure<T>(Foundatio.Lucene.QueryException! error) -> Foundatio.Lucene.QueryResult<T>
 static Foundatio.Lucene.QueryResult.Failure<T>(string! message, Foundatio.Lucene.QueryErrorCode errorCode = Foundatio.Lucene.QueryErrorCode.Unknown) -> Foundatio.Lucene.QueryResult<T>

@@ -113,6 +113,8 @@ var parser = new EntityFrameworkQueryParser(c => c
 
 The same rules apply to sorting, to default fields, and to fields reached through aliases, resolvers, and includes. [Validation options](./validation) (`AllowedFields`, `RestrictedFields`, `AllowLeadingWildcards`, operation restrictions) apply as well.
 
+`RestrictedFields` covers columns, not only names: restricting `salary` also rejects `manager.salary` and `department.employees.salary`, because they reach the same column through navigations. Restricting a navigation or owned type (`address`) covers everything below it the same way. A column of another entity that happens to have the same name (`department.name` when `name` is restricted) stays available; restrict it by its own path.
+
 ## Default fields
 
 Terms without a field search the default fields, joined with OR:
@@ -254,7 +256,7 @@ var tenantOptions = new EntityFrameworkQueryOptions
 var contacts = await db.Contacts.Where("age:>=30 AND city:New*", parser, tenantOptions).ToListAsync();
 ```
 
-`BuildDefault(member)` applies the query node to any member — terms, phrases, wildcards, ranges, dates, and `_exists_` — using the member's type to convert values, so a custom field supports the whole syntax. `Parameterize` supplies values as SQL parameters. The builder receives the node (`context.Node`) and the object that declares the field (`context.Instance`); negation and boolean logic are applied around what it returns. A custom field with the same name as a model field replaces it.
+`BuildDefault(member)` applies the query node to any member — terms, phrases, wildcards, ranges, dates, and `_exists_` — using the member's type to convert values, so a custom field supports the whole syntax. `Parameterize` supplies values as SQL parameters. The builder receives the node (`context.Node`) and the object that declares the field (`context.Instance`); negation and boolean logic are applied around what it returns. A custom field with the same name as a model field replaces it. For a term without a field, `BuildDefault` matches nothing when the value doesn't fit the member, so a word can be searched in default fields that include a numeric custom field.
 
 A visitor can also replace the predicate for any node, which is handy for special syntax:
 

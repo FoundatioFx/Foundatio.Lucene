@@ -20,7 +20,7 @@ namespace Foundatio.Lucene;
 /// offset when it can and otherwise uses the earlier one.</para>
 /// <para>For upper limits (<c>isUpperLimit</c>) rounding goes to the end of the period, and a date that
 /// omits components is rounded up the same way Elasticsearch does: <c>2024-01</c> becomes the last instant of
-/// January.</para>
+/// January. Rounding stops at the last date .NET can represent, so <c>9999-12-31</c> is a valid upper limit.</para>
 /// </remarks>
 public static class DateMath
 {
@@ -177,7 +177,10 @@ public static class DateMath
         try
         {
             if (operations.Length == 0 && isUpperLimit && precision != Precision.Instant)
-                local = RoundUp(local, precision);
+            {
+                result = clock.FromLocalEnd(RoundUp(local, precision));
+                return true;
+            }
 
             var anchor = isNow ? clock.FromInstant(now) : clock.FromLocal(local);
             result = ApplyOperations(anchor, operations, isUpperLimit, clock);
@@ -273,18 +276,18 @@ public static class DateMath
             if (HasExplicitOffset(expression) && DateTimeOffset.TryParse(expression, CultureInfo.InvariantCulture, styles, out result))
             {
                 if (isUpperLimit && result.TimeOfDay == TimeSpan.Zero)
-                    result = new DateTimeOffset(RoundUp(result.DateTime, Precision.Day), result.Offset);
+                    result = new Clock(null, result.Offset).FromLocalEnd(RoundUp(result.DateTime, Precision.Day));
                 return true;
             }
 
             if (!DateTime.TryParse(expression, CultureInfo.InvariantCulture, styles, out var local))
                 return false;
 
-            if (isUpperLimit && local.TimeOfDay == TimeSpan.Zero)
-                local = RoundUp(local, Precision.Day);
-
             local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
-            result = new Clock(timeZone, now.Offset).FromLocal(local);
+            var clock = new Clock(timeZone, now.Offset);
+            result = isUpperLimit && local.TimeOfDay == TimeSpan.Zero
+                ? clock.FromLocalEnd(RoundUp(local, Precision.Day))
+                : clock.FromLocal(local);
             return true;
         }
         catch (ArgumentException)
@@ -351,7 +354,9 @@ public static class DateMath
                 if (amountText.Length > 0)
                     throw new ArgumentException("Rounding does not take an amount.", nameof(operations));
 
-                result = clock.FromLocal(isUpperLimit ? RoundUp(result.DateTime, unit) : RoundDown(result.DateTime, unit), result.Offset);
+                result = isUpperLimit
+                    ? clock.FromLocalEnd(RoundUp(result.DateTime, unit), result.Offset)
+                    : clock.FromLocal(RoundDown(result.DateTime, unit), result.Offset);
                 continue;
             }
 
@@ -393,8 +398,8 @@ public static class DateMath
     /// <exception cref="ArgumentException">The unit is invalid.</exception>
     public static DateTimeOffset RoundToUnit(DateTimeOffset dateTime, string unit, bool isUpperLimit = false)
     {
-        var local = isUpperLimit ? RoundUp(dateTime.DateTime, unit) : RoundDown(dateTime.DateTime, unit);
-        return new DateTimeOffset(local, dateTime.Offset);
+        var clock = new Clock(null, dateTime.Offset);
+        return isUpperLimit ? clock.FromLocalEnd(RoundUp(dateTime.DateTime, unit)) : clock.FromLocal(RoundDown(dateTime.DateTime, unit));
     }
 
     private static DateTime Add(DateTime date, long amount, string unit)
@@ -437,19 +442,27 @@ public static class DateMath
     private static DateTime RoundUp(DateTime date, string unit)
     {
         var start = RoundDown(date, unit);
-        var next = unit switch
+        try
         {
-            "y" => start.AddYears(1),
-            "M" => start.AddMonths(1),
-            "w" => start.AddDays(7),
-            "d" => start.AddDays(1),
-            "h" or "H" => start.AddHours(1),
-            "m" => start.AddMinutes(1),
-            _ => start.AddSeconds(1)
-        };
+            var next = unit switch
+            {
+                "y" => start.AddYears(1),
+                "M" => start.AddMonths(1),
+                "w" => start.AddDays(7),
+                "d" => start.AddDays(1),
+                "h" or "H" => start.AddHours(1),
+                "m" => start.AddMinutes(1),
+                _ => start.AddSeconds(1)
+            };
 
-        // The last instant of the period: Elasticsearch rounds up to the last millisecond; ticks keep full precision.
-        return next.AddTicks(-1);
+            // The last instant of the period: Elasticsearch rounds up to the last millisecond; ticks keep full precision.
+            return next.AddTicks(-1);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // The next period starts after the last date .NET can represent (9999-12-31).
+            return DateTime.MaxValue;
+        }
     }
 
     private static DateTime RoundUp(DateTime date, Precision precision)
@@ -498,6 +511,22 @@ public static class DateMath
             }
 
             return new DateTimeOffset(local, timeZone.GetUtcOffset(local));
+        }
+
+        /// <summary>
+        /// Converts the end of a rounded period. One that is past the last date .NET can represent ends there, so
+        /// <c>9999-12-31</c> works as an open-ended upper limit in every time zone.
+        /// </summary>
+        public DateTimeOffset FromLocalEnd(DateTime local, TimeSpan? preferredOffset = null)
+        {
+            try
+            {
+                return FromLocal(local, preferredOffset);
+            }
+            catch (ArgumentOutOfRangeException) when (local.Year == DateTime.MaxValue.Year)
+            {
+                return DateTimeOffset.MaxValue;
+            }
         }
     }
 }

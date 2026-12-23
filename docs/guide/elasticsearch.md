@@ -67,6 +67,8 @@ Some field types support only part of this. These are validation errors, because
 - Text on `geo_shape` and `shape` fields.
 - Values that don't fit the field's type, such as `count:abc` or `ip:localhost`. IP fields accept addresses and, outside ranges, CIDR blocks (`ip:"10.0.0.0/8"`).
 
+`match_only_text` and `search_as_you_type` fields are analyzed text, like `text`.
+
 Field names are matched against the mapping ignoring case and replaced with the mapped spelling. Fields that are neither mapped nor runtime fields are reported as unresolved; set `AllowUnresolvedFields = false` to reject them.
 
 ### Default fields
@@ -212,7 +214,7 @@ Per-request options win over registered options, which win over the parser confi
 | no async dependencies (code mapping or preloaded server mapping, static includes and field maps) | `BuildQuery`, `BuildAggregations`, `BuildSort`, `BuildSearch` |
 | a server mapping not yet loaded, `IncludeResolver`, `AsyncFieldResolver`, `GeoLocationResolver`, `RuntimeFieldResolver`, or `NestedFilterResolver` | the `Async` methods |
 
-The synchronous methods throw `InvalidOperationException` when async dependencies haven't been resolved, so they never block on I/O. A `GeoLocationResolver` only affects queries, so it doesn't stop you from building sorts and aggregations synchronously.
+The synchronous methods throw `InvalidOperationException` when async dependencies haven't been resolved. The exception is a server mapping: a resolver created from a client loads it with a blocking request when a synchronous build needs it, and reloads it when a field is missing. Load it at startup, use the `Async` methods, or use a resolver with only an [asynchronous loader](./elasticsearch-mappings#loading-and-lookups) if a build must never block. A `GeoLocationResolver` only affects queries, so it doesn't stop you from building sorts and aggregations synchronously.
 
 ## Custom queries for fields
 

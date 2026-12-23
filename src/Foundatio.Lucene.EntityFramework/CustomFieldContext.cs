@@ -16,11 +16,15 @@ public sealed class CustomFieldContext
 {
     private readonly FilterExpressionBuilder _builder;
     private readonly SearchOperator? _searchOperator;
+    private readonly bool _lenient;
+    private bool _hasDefaultPredicate;
+    private bool _hasUnfitValue;
 
-    internal CustomFieldContext(FilterExpressionBuilder builder, EntityFieldInfo field, QueryNode node, Expression instance, SearchOperator? searchOperator)
+    internal CustomFieldContext(FilterExpressionBuilder builder, EntityFieldInfo field, QueryNode node, Expression instance, SearchOperator? searchOperator, bool lenient)
     {
         _builder = builder;
         _searchOperator = searchOperator;
+        _lenient = lenient;
         Field = field;
         Node = node;
         Instance = instance;
@@ -82,13 +86,26 @@ public sealed class CustomFieldContext
 
     /// <summary>
     /// Builds the predicate the parser would build if <paramref name="member"/> were the field, using the member's
-    /// type to convert values. Use it to apply the query to the column that holds a custom field's value.
+    /// type to convert values. Use it to apply the query to the column that holds a custom field's value. When the
+    /// field is searched as a default field and the value doesn't fit the member's type, the predicate matches nothing,
+    /// so the term still matches the other default fields.
     /// </summary>
     public Expression BuildDefault(Expression member)
     {
         ArgumentNullException.ThrowIfNull(member);
-        return _builder.BuildDefaultForMember(member, Field, Node, _searchOperator);
+        var predicate = _builder.BuildDefaultForMember(member, Field, Node, _searchOperator, _lenient);
+        if (predicate is null)
+            _hasUnfitValue = true;
+        else
+            _hasDefaultPredicate = true;
+
+        return predicate ?? ExpressionHelpers.False;
     }
+
+    /// <summary>
+    /// Whether the value didn't fit any member it was compared with.
+    /// </summary>
+    internal bool IsUnfit => _hasUnfitValue && !_hasDefaultPredicate;
 
     /// <summary>
     /// Creates an expression that supplies <paramref name="value"/> as a query parameter.

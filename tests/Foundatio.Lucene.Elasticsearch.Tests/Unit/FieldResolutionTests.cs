@@ -96,7 +96,9 @@ public class FieldResolutionTests
 
         var exception = Assert.Throws<QueryValidationException>(() => parser.BuildQuery("keyword:x"));
 
-        Assert.Contains("resolver broke", exception.Message);
+        Assert.Contains("could not be resolved", exception.Message);
+        Assert.DoesNotContain("resolver broke", exception.Message);
+        Assert.Equal("resolver broke", exception.InnerException?.Message);
     }
 
     [Fact]
@@ -142,7 +144,9 @@ public class FieldResolutionTests
 
         var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("keyword:x", cancellationToken: TestContext.Current.CancellationToken).AsTask());
 
-        Assert.Contains("lookup failed", exception.Message);
+        Assert.Contains("could not be resolved", exception.Message);
+        Assert.DoesNotContain("lookup failed", exception.Message);
+        Assert.Equal("lookup failed", exception.InnerException?.Message);
         Assert.Contains(exception.Errors, e => e.Code == QueryErrorCode.UnresolvedField);
     }
 
@@ -420,7 +424,9 @@ public class FieldResolutionTests
         var result = await parser.ValidateQueryAsync("missing:value", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.IsValid);
-        Assert.Contains("runtime lookup failed", result.Message);
+        var error = Assert.Single(result.ValidationErrors);
+        Assert.DoesNotContain("runtime lookup failed", result.Message);
+        Assert.Equal("runtime lookup failed", error.Exception?.Message);
     }
 
     [Fact]
@@ -710,6 +716,53 @@ public class FieldResolutionTests
         Assert.Throws<QueryValidationException>(() => parser.BuildQuery(query));
     }
 
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task BuildQueryAsync_WithRuntimeFieldLookups_EnforcesLookupLimit(int fields, bool allowed)
+    {
+        // Arrange
+        int calls = 0;
+        var parser = TestMapping.CreateParser(c =>
+        {
+            c.ValidationOptions = new QueryValidationOptions { MaxResolverLookups = 2 };
+            c.RuntimeFieldResolver = (_, _, _) =>
+            {
+                calls++;
+                return ValueTask.FromResult<ElasticRuntimeField?>(null);
+            };
+        });
+        string query = "keyword:x text:y number:1 " + string.Join(" ", Enumerable.Range(0, fields).Select(i => $"custom{i}:x"));
+
+        // Act
+        var result = await parser.TryBuildQueryAsync(query, cancellationToken: TestContext.Current.CancellationToken);
+
+        // Assert - mapped fields need no lookup, so they don't count.
+        Assert.Equal(allowed, result.IsSuccess);
+        Assert.Equal(allowed ? fields : 0, calls);
+        if (!allowed)
+            Assert.Contains("3 runtime field lookups", result.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BuildQuery_WhenMappingCannotBeLoaded_ThrowsInvalidOperationException(bool asynchronous)
+    {
+        // Arrange - not a problem with the query, so it must not look like one.
+        using var resolver = new ElasticMappingResolver(() => throw new HttpRequestException("forbidden"));
+        var parser = new ElasticsearchQueryParser(c => c.UseMappings(resolver));
+
+        // Act
+        var exception = asynchronous
+            ? await Record.ExceptionAsync(async () => await parser.TryBuildQueryAsync("status:active", cancellationToken: TestContext.Current.CancellationToken))
+            : Record.Exception(() => parser.TryBuildQuery("status:active"));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
+        Assert.IsType<HttpRequestException>(exception.InnerException);
+    }
+
     [Fact]
     public async Task BuildQueryAsync_WithRuntimeFieldResolverTimeout_ThrowsValidationException()
     {
@@ -717,6 +770,8 @@ public class FieldResolutionTests
 
         var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("custom:10", cancellationToken: TestContext.Current.CancellationToken).AsTask());
 
-        Assert.Contains("lookup timed out", exception.Message);
+        Assert.Contains("could not be resolved", exception.Message);
+        Assert.DoesNotContain("lookup timed out", exception.Message);
+        Assert.Equal("lookup timed out", exception.InnerException?.Message);
     }
 }

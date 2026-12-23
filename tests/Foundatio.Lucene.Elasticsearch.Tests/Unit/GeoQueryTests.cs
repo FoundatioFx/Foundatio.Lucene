@@ -100,7 +100,9 @@ public class GeoQueryTests
 
         var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("geo:London", cancellationToken: TestContext.Current.CancellationToken).AsTask());
 
-        Assert.Contains("geocoder down", exception.Message);
+        Assert.Contains("could not be resolved", exception.Message);
+        Assert.DoesNotContain("geocoder down", exception.Message);
+        Assert.Equal("geocoder down", exception.InnerException?.Message);
     }
 
     [Fact]
@@ -225,12 +227,34 @@ public class GeoQueryTests
     }
 
     [Fact]
+    public async Task BuildQueryAsync_WithTooManyGeoLookups_RejectsQueryWithoutLookups()
+    {
+        // Arrange
+        int calls = 0;
+        var parser = TestMapping.CreateParser(c => c.GeoLocationResolver = (_, _, _) =>
+        {
+            calls++;
+            return ValueTask.FromResult<string?>("1,1");
+        });
+        string query = $"geo:({string.Join(" OR ", Enumerable.Range(0, 1001).Select(i => $"place{i}"))})";
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync(query, cancellationToken: TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Contains("1001 geo location lookups", exception.Message);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
     public async Task BuildQueryAsync_WithGeoResolverTimeout_ThrowsValidationException()
     {
         var parser = TestMapping.CreateParser(c => c.GeoLocationResolver = (_, _, _) => throw new TaskCanceledException("lookup timed out"));
 
         var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("geo:somewhere", cancellationToken: TestContext.Current.CancellationToken).AsTask());
 
-        Assert.Contains("lookup timed out", exception.Message);
+        Assert.Contains("could not be resolved", exception.Message);
+        Assert.DoesNotContain("lookup timed out", exception.Message);
+        Assert.Equal("lookup timed out", exception.InnerException?.Message);
     }
 }

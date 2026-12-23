@@ -11,6 +11,7 @@ public sealed class QueryStringBuilder
 {
     private readonly StringBuilder _builder;
     private readonly BooleanOperator _defaultOperator;
+    private int _fieldDepth;
 
     /// <summary>
     /// Creates a builder that assumes the default parser options.
@@ -45,6 +46,7 @@ public sealed class QueryStringBuilder
     {
         ArgumentNullException.ThrowIfNull(node);
         _builder.Clear();
+        _fieldDepth = 0;
         Append(node);
         return _builder.ToString();
     }
@@ -74,6 +76,7 @@ public sealed class QueryStringBuilder
             case FieldQueryNode field:
                 AppendFieldName(field.Field);
                 _builder.Append(':');
+                _fieldDepth++;
                 if (field.Query is BooleanQueryNode or NotNode)
                 {
                     _builder.Append('(');
@@ -84,6 +87,7 @@ public sealed class QueryStringBuilder
                 {
                     Append(field.Query);
                 }
+                _fieldDepth--;
                 break;
             case TermNode term:
                 // A lone +, -, or ! is literal text only when followed by whitespace; escape it so modifiers
@@ -305,7 +309,8 @@ public sealed class QueryStringBuilder
 
     private void AppendFieldName(string field)
     {
-        if (QueryText.IsOperator(field))
+        // In a field group a number before a colon would be read as a time.
+        if (QueryText.IsOperator(field) || _fieldDepth > 0 && QueryText.IsTimePrefix(field))
             _builder.Append('\\');
 
         for (int i = 0; i < field.Length; i++)

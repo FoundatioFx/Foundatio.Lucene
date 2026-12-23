@@ -441,7 +441,8 @@ public class QueryParserBaseTests
         var exception = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync("@include:a", parser.CreateContext(), TestContext.Current.CancellationToken));
 
         // Assert
-        Assert.Contains(exception.Errors, e => e.Message.Contains("store unavailable for a"));
+        Assert.DoesNotContain("store unavailable", exception.Message);
+        Assert.Equal("store unavailable for a", exception.InnerException?.Message);
     }
 
     [Fact]
@@ -462,7 +463,151 @@ public class QueryParserBaseTests
         var exception = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync(query, parser.CreateContext(), TestContext.Current.CancellationToken));
 
         // Assert
-        Assert.Equal(300, exception.Errors.Count(e => e.Message.StartsWith("Error in field resolver callback")));
+        Assert.Equal(300, exception.Errors.Count(e => e.Exception is InvalidOperationException));
+    }
+
+    [Theory]
+    [InlineData("secret:1 other:2", QueryErrorCode.FieldRestricted)]
+    [InlineData("a:1 (b:2 OR secret.keyword:3)", QueryErrorCode.FieldRestricted)]
+    [InlineData("sec*:1", QueryErrorCode.FieldNotAllowed)]
+    public async Task ProcessQueryAsync_FieldRulesRejectWrittenName_CallsNoResolver(string query, QueryErrorCode expected)
+    {
+        // Arrange
+        int calls = 0;
+        var parser = new TestQueryParser(new TestQueryParserConfiguration
+        {
+            ValidationOptions = new QueryValidationOptions { RestrictedFields = { "secret" } },
+            AsyncFieldResolver = (field, _, _) =>
+            {
+                calls++;
+                return ValueTask.FromResult<string?>(field);
+            }
+        });
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync(query, parser.CreateContext(), TestContext.Current.CancellationToken));
+        var validation = await parser.ValidateAsync(query, parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(expected, Assert.Single(exception.Errors).Code);
+        Assert.Equal(expected, Assert.Single(validation.ValidationErrors).Code);
+        Assert.NotEmpty(validation.ReferencedFields);
+        Assert.Equal(0, calls);
+        Assert.Empty(parser.Resolutions);
+    }
+
+    [Fact]
+    public async Task ProcessQueryAsync_VisitorRenamedFieldItself_ChecksFieldRulesAgainstWrittenName()
+    {
+        // Arrange
+        var configuration = new TestQueryParserConfiguration
+        {
+            ValidationOptions = new QueryValidationOptions { AllowedFields = { "written" } },
+            AsyncFieldResolver = (field, _, _) => ValueTask.FromResult<string?>(field)
+        };
+        configuration.AddVisitor(new RenamingVisitor());
+        var parser = new TestQueryParser(configuration);
+
+        // Act
+        var result = await parser.ProcessAsync("written:1", parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal("stored:1", result.ToDebugString());
+    }
+
+    [Fact]
+    public async Task ProcessQueryAsync_VisitorRemovesFieldBeforeValidation_IsNotRejectedEarly()
+    {
+        // Arrange
+        var configuration = new TestQueryParserConfiguration
+        {
+            ValidationOptions = new QueryValidationOptions { RestrictedFields = { "secret" } },
+            AsyncFieldResolver = (field, _, _) => ValueTask.FromResult<string?>(field)
+        };
+        configuration.AddVisitorBefore<ValidationVisitor>(new RemoveFieldsQueryVisitor(["secret"]));
+        var parser = new TestQueryParser(configuration);
+
+        // Act
+        var result = await parser.ProcessAsync("secret:1 a:2", parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(["a"], result.GetReferencedFields());
+    }
+
+    [Theory]
+    [InlineData(1000, true)]
+    [InlineData(1001, false)]
+    public async Task ProcessQueryAsync_ManyFields_EnforcesDefaultLookupLimit(int fields, bool allowed)
+    {
+        // Arrange
+        int calls = 0;
+        var parser = CreateCountingParser(() => Interlocked.Increment(ref calls));
+        string query = string.Join(" ", Enumerable.Range(0, fields).Select(i => $"f{i}:x"));
+
+        // Act
+        var result = await parser.ValidateAsync(query, parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(allowed, result.IsValid);
+        Assert.Equal(allowed ? fields : 0, calls);
+        if (!allowed)
+            Assert.Contains("1001 field lookups", result.Message);
+    }
+
+    [Fact]
+    public async Task ProcessSortAndAggregationsAsync_TooManyFields_CallNoResolver()
+    {
+        // Arrange
+        int calls = 0;
+        var parser = CreateCountingParser(() => Interlocked.Increment(ref calls), new QueryValidationOptions { MaxResolverLookups = 2 });
+
+        // Act
+        await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.SortAsync("a -b c", parser.CreateContext(), TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.AggregationsAsync("terms:(a min:b max:c)", parser.CreateContext(), TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.AggregationsAsync("tophits:(_ @include:a @include:b @include:c)", parser.CreateContext(), TestContext.Current.CancellationToken));
+        int rejectedCalls = calls;
+        await parser.SortAsync("a -b", parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(0, rejectedCalls);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ProcessAggregationsAsync_ConfiguredFieldRules_DoNotCountAsLookups()
+    {
+        // Arrange - the field rules' own names are resolved for top hits source filtering.
+        var options = new QueryValidationOptions { MaxResolverLookups = 1 };
+        foreach (string field in new[] { "a", "b", "c" })
+            options.AllowedFields.Add(field);
+        int calls = 0;
+        var parser = CreateCountingParser(() => Interlocked.Increment(ref calls), options);
+
+        // Act
+        await parser.AggregationsAsync("terms:(a tophits:_)", parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(3, calls);
+    }
+
+    private static TestQueryParser CreateCountingParser(Action onCall, QueryValidationOptions? options = null) => new(new TestQueryParserConfiguration
+    {
+        ValidationOptions = options,
+        AsyncFieldResolver = (field, _, _) =>
+        {
+            onCall();
+            return ValueTask.FromResult<string?>(field);
+        }
+    });
+
+    private sealed class RenamingVisitor : QueryVisitor
+    {
+        protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
+        {
+            node.SetOriginalField(node.Field);
+            node.Field = "stored";
+            return base.Visit(node, context);
+        }
     }
 
     [Fact]
@@ -934,8 +1079,10 @@ public class QueryParserBaseTests
         var fieldException = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync("a:1", parser.CreateContext(), TestContext.Current.CancellationToken));
 
         // Assert
-        Assert.Contains("timed out", includeException.Message);
-        Assert.Contains("timed out", fieldException.Message);
+        Assert.Contains("Include (a) could not be resolved", includeException.Message);
+        Assert.IsType<TaskCanceledException>(includeException.InnerException);
+        Assert.Contains("Field (a) could not be resolved", fieldException.Message);
+        Assert.IsType<TaskCanceledException>(fieldException.InnerException);
     }
 
     [Fact]

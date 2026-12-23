@@ -8,7 +8,18 @@ namespace Foundatio.Lucene;
 public static class QueryText
 {
     private static readonly SearchValues<char> SpecialCharacters = SearchValues.Create("+-!(){}[]^\"~*?:\\/&|<> \t\r\n");
+    private static readonly SearchValues<char> TimeCharacters = SearchValues.Create("0123456789-:T.+");
     private static readonly SearchValues<char> PhraseSpecialCharacters = SearchValues.Create("\"\\");
+
+    /// <summary>
+    /// Whether text before a colon reads as the start of a time (<c>10</c>, <c>2024-01-01T10:30</c>) rather than as a
+    /// field name.
+    /// </summary>
+    internal static bool IsTimePrefix(ReadOnlySpan<char> text)
+    {
+        return text.Length > 0 && char.IsAsciiDigit(text[0]) && char.IsAsciiDigit(text[^1])
+            && text.IndexOfAnyExcept(TimeCharacters) < 0;
+    }
 
     /// <summary>
     /// Removes backslash escapes from <paramref name="text"/>. A trailing lone backslash is preserved.

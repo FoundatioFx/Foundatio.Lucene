@@ -129,7 +129,7 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     public QueryDocument Parse<T>(string query, EntityFrameworkQueryOptions? options = null) where T : class
     {
         var context = CreateContext(GetEntityType(typeof(T), options), options);
-        return ProcessQuery(ParseQuery(query, context), context, clone: false);
+        return ProcessFilter(ParseQuery(query, context), context);
     }
 
     /// <summary>
@@ -142,7 +142,7 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
         var context = CreateContext(GetEntityType(typeof(T), options), options);
         var document = ParseQuery(query, context);
         await ResolveQueryAsync(document, context, cancellationToken).ConfigureAwait(false);
-        return ProcessQuery(document, context, clone: false);
+        return ProcessFilter(document, context);
     }
 
     /// <summary>
@@ -168,7 +168,7 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     {
         var context = CreateContext(entityType, options);
         var document = ParseQuery(query, context);
-        return Build(ProcessQuery(document, context, clone: false), context);
+        return Build(ProcessFilter(document, context), context);
     }
 
     /// <summary>
@@ -194,7 +194,7 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
         var context = CreateContext(entityType, options);
         var document = ParseQuery(query, context);
         await ResolveQueryAsync(document, context, cancellationToken).ConfigureAwait(false);
-        return Build(ProcessQuery(document, context, clone: false), context);
+        return Build(ProcessFilter(document, context), context);
     }
 
     /// <summary>
@@ -269,7 +269,16 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
         var context = CreateContext(GetEntityType(entityType, options), options);
         var parsed = LuceneQuery.Parse(query, context.ParserOptions);
         if (parsed.IsSuccess)
-            await ResolveQueryAsync(parsed.Document, context, cancellationToken).ConfigureAwait(false);
+        {
+            try
+            {
+                await ResolveQueryAsync(parsed.Document, context, cancellationToken).ConfigureAwait(false);
+            }
+            catch (QueryValidationException) when (context.ValidationOptions is not { ShouldThrow: true })
+            {
+                return context.ValidationResult;
+            }
+        }
 
         return ValidateQuery(parsed, context);
     }
@@ -319,7 +328,11 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
             result.AddError(error.Message, error.Position, error.Code);
 
         if (result.IsValid && BaseConfiguration.QueryVisitor.Accept(parsed.Document, context) is QueryDocument processed && result.IsValid)
-            new FilterExpressionBuilder(context).Build(processed);
+        {
+            context.ApplyColumnRestrictions();
+            if (result.IsValid)
+                new FilterExpressionBuilder(context).Build(processed);
+        }
 
         if (context.ValidationOptions is { ShouldThrow: true })
             result.ThrowIfInvalid();
@@ -365,6 +378,14 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
         return context.TryGetField(field, out var info) ? info : null;
     }
 
+    private QueryDocument ProcessFilter(QueryDocument document, EntityFrameworkQueryVisitorContext context)
+    {
+        document = ProcessQuery(document, context, clone: false);
+        context.ApplyColumnRestrictions();
+        context.ValidationResult.ThrowIfInvalid();
+        return document;
+    }
+
     private static LambdaExpression Build(QueryDocument document, EntityFrameworkQueryVisitorContext context)
     {
         var filter = new FilterExpressionBuilder(context).Build(document);
@@ -375,6 +396,7 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     private static EntityFrameworkSort<T> CreateSort<T>(List<SortField> fields, EntityFrameworkQueryVisitorContext context) where T : class
     {
         var result = context.ValidationResult;
+        context.ApplyColumnRestrictions();
         if (fields.Count == 0)
             result.AddError("The sort expression must contain at least one field.");
 

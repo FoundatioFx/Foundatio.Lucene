@@ -15,7 +15,7 @@ public static class SearchData
         Properties = new Properties
         {
             { "id", new KeywordProperty() },
-            { "title", new TextProperty { Fields = new Properties { { "keyword", new KeywordProperty() } } } },
+            { "title", new TextProperty { Fields = new Properties { { "keyword", new KeywordProperty() }, { "log", new MatchOnlyTextProperty() }, { "suggest", new SearchAsYouTypeProperty() } } } },
             { "category", new KeywordProperty() },
             { "cat", new FieldAliasProperty { Path = "category" } },
             { "price", new DoubleNumberProperty() },

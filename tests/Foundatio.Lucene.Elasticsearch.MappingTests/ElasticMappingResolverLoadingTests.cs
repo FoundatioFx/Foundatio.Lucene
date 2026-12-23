@@ -536,7 +536,7 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
 
         // Act
         for (int i = 0; i < 25; i++)
-            Assert.False(resolver.GetMapping($"field_{i}").Found);
+            Assert.Throws<InvalidOperationException>(() => resolver.GetMapping($"field_{i}"));
 
         // Assert - the failed cold start also arms the throttle, so a lookup cannot immediately retry.
         Assert.Equal(1, fetchCount);
@@ -625,6 +625,43 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
 
         // Assert
         Assert.Equal("name.keyword", recreatedField);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshMapping_WhenReloadFails_KeepsLastKnownGoodMappingAndRetries(bool asynchronous)
+    {
+        // Arrange
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        int fetchCount = 0;
+        bool serverUnavailable = false;
+        var serverMapping = CreateTextOnlyMapping("name");
+        using var resolver = new ElasticMappingResolver(() =>
+        {
+            Interlocked.Increment(ref fetchCount);
+            return serverUnavailable ? throw new InvalidOperationException("Elasticsearch is unavailable") : serverMapping;
+        }, Inferrer, timeProvider, Logger);
+        Assert.True((await ResolveAsync(resolver, "name", asynchronous)).Found);
+
+        // Act
+        serverUnavailable = true;
+        resolver.RefreshMapping();
+        bool foundAfterFailure = (await ResolveAsync(resolver, "name", asynchronous)).Found;
+        bool foundWhileThrottled = (await ResolveAsync(resolver, "name", asynchronous)).Found;
+        int fetchesWhileUnavailable = fetchCount;
+
+        serverUnavailable = false;
+        serverMapping = CreateTextWithKeywordMapping("name");
+        timeProvider.Advance(resolver.UnmappedFieldRefreshInterval);
+        bool foundReloadedField = (await ResolveAsync(resolver, "name.keyword", asynchronous)).Found;
+
+        // Assert
+        Assert.True(foundAfterFailure);
+        Assert.True(foundWhileThrottled);
+        Assert.Equal(2, fetchesWhileUnavailable);
+        Assert.True(foundReloadedField);
+        Assert.True(resolver.IsLoaded);
     }
 
     [Fact]
@@ -829,11 +866,14 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
         var lookups = Enumerable.Range(0, 100).Select(i => Task.Run(() => resolver.GetMapping($"field{i}"), TestCancellationToken)).ToArray();
         Assert.True(fetchStarted.Wait(TimeSpan.FromSeconds(10), TestCancellationToken));
         releaseFetch.Set();
-        await Task.WhenAll(lookups);
+        await Task.WhenAll(lookups).ContinueWith(_ => { }, TestCancellationToken, TaskContinuationOptions.None, TaskScheduler.Default);
 
         // Assert
         Assert.Equal(1, fetchCount);
-        Assert.All(lookups, task => Assert.False(task.Result.Found));
+        if (throwException)
+            Assert.All(lookups, task => Assert.IsType<InvalidOperationException>(task.Exception?.InnerException));
+        else
+            Assert.All(lookups, task => Assert.False(task.Result.Found));
     }
 
     [Theory]
@@ -923,11 +963,11 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
         Assert.True(fetchStarted.Wait(TimeSpan.FromSeconds(10), TestCancellationToken));
 
         // Act
-        ElasticFieldMapping timedOutLookup;
+        Exception? timedOutLookup;
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            timedOutLookup = resolver.GetMapping("missing");
+            timedOutLookup = Record.Exception(() => resolver.GetMapping("missing"));
         }
         finally
         {
@@ -937,7 +977,7 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
         }
 
         // Assert
-        Assert.False(timedOutLookup.Found);
+        Assert.IsType<TimeoutException>(timedOutLookup);
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(10),
             $"Lookup waited {stopwatch.Elapsed} even though the configured join timeout was {resolver.MappingRefreshWaitTimeout}.");
     }
@@ -1021,7 +1061,7 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
             Interlocked.Increment(ref fetchCount);
             return serverUnavailable ? throw new InvalidOperationException("Elasticsearch is unavailable") : CreateTextWithKeywordMapping("name");
         }, Inferrer, timeProvider, Logger);
-        Assert.False(resolver.GetMapping("name").Found);
+        Assert.Throws<InvalidOperationException>(() => resolver.GetMapping("name"));
         Assert.Equal(1, fetchCount);
 
         // Act
@@ -1073,9 +1113,10 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
         using var resolver = new ElasticMappingResolver(() => throw new InvalidOperationException("Elasticsearch is unavailable"), Inferrer, logger: capturingLogger);
 
         // Act
-        resolver.GetMapping("name");
+        var exception = Assert.Throws<InvalidOperationException>(() => resolver.GetMapping("name"));
 
         // Assert
+        Assert.Equal("Elasticsearch is unavailable", exception.InnerException?.Message);
         Assert.Contains(capturingLogger.Entries, entry => entry.Level == LogLevel.Error && entry.Message.Contains("Elasticsearch is unavailable"));
     }
 

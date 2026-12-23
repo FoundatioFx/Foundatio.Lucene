@@ -440,9 +440,12 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
 
         if (context.RuntimeFieldResolver is { } runtimeFieldResolver)
         {
-            foreach (string field in resolvedFields)
+            var unmappedFields = resolvedFields.Where(f => resolver?.GetMapping(f) is not { Found: true } && context.GetRuntimeField(f) is null).ToList();
+            EnsureLookupsAllowed(unmappedFields.Count, "runtime field", context);
+
+            foreach (string field in unmappedFields)
             {
-                if (resolver?.GetMapping(field) is { Found: true } || context.GetRuntimeField(field) is not null)
+                if (context.GetRuntimeField(field) is not null)
                     continue;
 
                 ElasticRuntimeField? runtimeField;
@@ -452,7 +455,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    context.ValidationResult.AddError($"Error in runtime field resolver callback when resolving field ({field}): {ex.Message}", code: QueryErrorCode.UnresolvedField);
+                    AddResolverError(context, $"Field ({field}) could not be resolved because the runtime field resolver failed.", ex, QueryErrorCode.UnresolvedField);
                     continue;
                 }
 
@@ -468,25 +471,35 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
 
         if (context.NestedFilterResolver is { } nestedFilterResolver && context.UseNested && resolver is not null)
         {
-            var pairs = fields.Select(p => (Original: p.Key, Resolved: CanonicalField(p.Value, context)));
-            foreach (var (original, resolved) in pairs)
+            var nestedFields = new List<NestedFilterContext>();
+            foreach (var (original, name) in fields)
             {
+                string resolved = CanonicalField(name, context);
                 var mapping = resolver.GetMapping(resolved, followAlias: true);
                 string? path = mapping.Property is NestedProperty ? mapping.FullPath : mapping.NestedPath;
-                if (path is null)
-                    continue;
+                if (path is not null)
+                    nestedFields.Add(new NestedFilterContext(path, original, resolved));
+            }
 
+            EnsureLookupsAllowed(nestedFields.Count, "nested filter", context);
+            foreach (var nestedField in nestedFields)
+            {
                 try
                 {
-                    var filter = await nestedFilterResolver(new NestedFilterContext(path, original, resolved), context, cancellationToken).ConfigureAwait(false);
-                    context.SetNestedFilter(path, resolved, filter);
+                    var filter = await nestedFilterResolver(nestedField, context, cancellationToken).ConfigureAwait(false);
+                    context.SetNestedFilter(nestedField.NestedPath, nestedField.ResolvedField, filter);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    context.ValidationResult.AddError($"Error in nested filter resolver callback for path ({path}): {ex.Message}");
+                    AddResolverError(context, $"The filter for nested path ({nestedField.NestedPath}) could not be resolved because the nested filter resolver failed.", ex);
                 }
             }
         }
+    }
+
+    private static void AddResolverError(ElasticsearchQueryVisitorContext context, string message, Exception exception, QueryErrorCode code = QueryErrorCode.ValidationError)
+    {
+        context.ValidationResult.ValidationErrors.Add(new QueryValidationError(message, Code: code) { Exception = exception });
     }
 
     private static string CanonicalField(string field, ElasticsearchQueryVisitorContext context)
@@ -498,6 +511,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     {
         var texts = new HashSet<string>(StringComparer.Ordinal);
         CollectGeoTerms(document, field: null, context, texts);
+        EnsureLookupsAllowed(texts.Count, "geo location", context);
 
         foreach (string text in texts)
         {
@@ -508,7 +522,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                context.ValidationResult.AddError($"Error in geo location resolver callback when resolving ({text}): {ex.Message}");
+                AddResolverError(context, $"Location ({text}) could not be resolved because the geo location resolver failed.", ex);
             }
         }
     }
@@ -568,6 +582,9 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     {
         if (context.MappingResolver is not { } resolver || context.GetValue<bool>(MappingResolutionInstalledKey))
             return;
+
+        // A mapping that can't be loaded is not a problem with the query, so it must not surface as a validation error.
+        resolver.EnsureLoaded();
 
         context.SetValue(MappingResolutionInstalledKey, true);
         var fieldResolver = context.FieldResolver;

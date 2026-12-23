@@ -22,7 +22,7 @@ var query = parser.BuildQuery("status:open");
 var query = await parser.BuildQueryAsync("status:open @include:saved");
 ```
 
-The synchronous methods throw `InvalidOperationException` when the parser has asynchronous dependencies that haven't been resolved, so you can't accidentally block on I/O.
+The synchronous methods throw `InvalidOperationException` when the parser has asynchronous dependencies that haven't been resolved. An `ElasticMappingResolver` created from a client is the exception: a synchronous build loads its mapping with a blocking request if it isn't loaded yet. Await `EnsureLoadedAsync` at startup to avoid that.
 
 | Foundatio.Parsers async hook | Foundatio.Lucene |
 |---|---|
@@ -122,6 +122,9 @@ Most queries behave exactly as before. These are the intentional differences, mo
 | Date terms (`created:2024-01-01`) | a `term` query on the value, without a time zone | a `range` over the whole period (`gte`/`lte` `2024-01-01\|\|/d`) in the default time zone, so it matches every time that day |
 | Partial dates in ranges (`created:[2024-01 TO 2024-02]`) | passed through, and Elasticsearch filled missing parts with `01` | rounded to the whole period (`2024-01\|\|/M`), like Lucene |
 | Default fields a term can't apply to (`hello` with a numeric default field) | sent to Elasticsearch, which rejected or ignored the clause | that default field is skipped |
+| `match_only_text` and `search_as_you_type` fields | treated as exact values, so `message:ERROR` was a `term` query that never matched the lowercased text | analyzed text, like `text` |
+| Server mapping that can't be loaded | every field was unmapped | an exception when there is no earlier or code mapping (a missing index is still unmapped) |
+| Exceptions thrown by resolvers | passed through or part of the error message | a validation error with a generic message; the original is its `InnerException` |
 | Sort `field:value` | the value replaced the field, so `created:desc` sorted on a field named `desc`, and geo distance sorts only worked when built in code | `:asc` and `:desc` set the direction, a value on a `geo_point` field sorts by distance (`location:"51.5,-0.12"`), and other values are validation errors (a visitor can handle them with `SetSort`) |
 | Sort `_score`, `_doc` | field sorts on fields named `_score` and `_doc` | score and index-order sorts |
 | Date histogram `@missing:date` | parsed in local time | parsed as UTC |
@@ -134,7 +137,7 @@ Most queries behave exactly as before. These are the intentional differences, mo
 | Syntax errors in provider methods | `QueryValidationException` | `QueryValidationException`, as before, with each syntax error's position and parse error code |
 | A `null` query, sort, or aggregation string | treated as empty | `ArgumentNullException` (the EF `Where(query, parser)` extension still treats null or blank as no filter) |
 
-The syntax itself is a superset, except for boosts on `*` (`title:*^2`, which is a syntax error): everything else Foundatio.Parsers accepted is accepted, and a few things it rejected now work, such as unquoted times in values (`time:10:30:00`) and escaping any character.
+The syntax itself is a superset, except for boosts on `*` (`title:*^2`, which is a syntax error): everything else Foundatio.Parsers accepted is accepted, and a few things it rejected now work, such as unquoted times in values (`time:10:30:00`) and escaping any character. In a field group a number before a colon starts a time, so a field with a numeric name needs a backslash there: `obj:(\404:x)`.
 
 ## SqlQueries to Entity Framework
 
@@ -167,7 +170,7 @@ See [Entity Framework](./entity-framework) for details.
 
 ## Validation
 
-`QueryValidator` methods are synchronous (`ValidateQuery`, `ValidateSort`, `ValidateAggregations`), and the providers have their own `Validate*` methods (with `Async` versions) that include mapping-based field resolution. `QueryValidationOptions` has the same properties (`AllowedFields`, `RestrictedFields`, `AllowLeadingWildcards`, `AllowUnresolvedFields`, `AllowUnresolvedIncludes`, `AllowedOperations`, `RestrictedOperations`, `AllowedMaxNodeDepth`, `ShouldThrow`) plus `AllowedMaxSortFields`, `MaxIncludeDepth`, and `MaxIncludeExpansions`. Allowed and restricted fields also cover sub-fields, so restricting `secret` restricts `secret.keyword`. When either list is configured, terms without a field are rejected unless there are default fields, and `tophits` source is filtered to the permitted fields. Building a query always enforces validation.
+`QueryValidator` methods are synchronous (`ValidateQuery`, `ValidateSort`, `ValidateAggregations`), and the providers have their own `Validate*` methods (with `Async` versions) that include mapping-based field resolution. `QueryValidationOptions` has the same properties (`AllowedFields`, `RestrictedFields`, `AllowLeadingWildcards`, `AllowUnresolvedFields`, `AllowUnresolvedIncludes`, `AllowedOperations`, `RestrictedOperations`, `AllowedMaxNodeDepth`, `ShouldThrow`) plus `AllowedMaxSortFields`, `MaxIncludeDepth`, `MaxIncludeExpansions`, and `MaxResolverLookups`. Allowed and restricted fields also cover sub-fields, so restricting `secret` restricts `secret.keyword`. When either list is configured, terms without a field are rejected unless there are default fields, and `tophits` source is filtered to the permitted fields. Building a query always enforces validation.
 
 `AllowedOperations` and `RestrictedOperations` now see every operation a query uses (`term`, `phrase`, `prefix`, `wildcard`, `fuzzy`, `regex`, `range`, `exists`, `missing`, `match_all`); Foundatio.Parsers only recorded `exists` and `missing` for queries. For aggregation expressions the operations are still the aggregation types. So if you shared one `QueryValidationOptions` with `AllowedOperations = { "terms", "date" }` between queries and aggregations, queries now fail validation: give aggregation requests their own options with `ElasticsearchQueryOptions.ValidationOptions`.
 

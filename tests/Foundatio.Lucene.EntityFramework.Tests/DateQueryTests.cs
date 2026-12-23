@@ -31,6 +31,13 @@ public class DateQueryTests : IDisposable
     [InlineData("datetime:[2024-01-15T10:00:00 TO 2024-01-15T11:00:00]", new[] { 1 })]
     [InlineData("datetime:[* TO 2024-01-15T10:30:00Z}", new int[0])]
     [InlineData("nullabledatetime:[2024-01-01 TO *]", new[] { 2, 3 })]
+    [InlineData("datetime:[2024-01-31 TO 9999-12-31]", new[] { 2, 3 })]
+    [InlineData("datetime:<=9999-12-31", new[] { 1, 2, 3 })]
+    [InlineData("datetime:>9999-12-31", new int[0])]
+    [InlineData("datetime:[2024-01-31 TO 9999-12-31]^\"America/Chicago\"", new[] { 2, 3 })]
+    [InlineData("datetimeoffset:<=9999-12-31", new[] { 1, 2, 3 })]
+    [InlineData("dateonly:<=9999-12-31", new[] { 1, 2, 3 })]
+    [InlineData("datetime:(2024-01-15T10:30:00 OR 2023)", new[] { 1 })]
     public void BuildFilter_WithDateTimeValues_UsesElasticsearchRounding(string query, int[] expected)
     {
         Assert.Equal(expected, _db.TypeSamples.Where(query, _parser).Ids());

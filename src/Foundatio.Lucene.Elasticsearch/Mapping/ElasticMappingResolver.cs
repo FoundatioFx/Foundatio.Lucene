@@ -25,6 +25,10 @@ namespace Foundatio.Lucene.Elasticsearch;
 /// indexed), so it triggers a reload, at most once per <see cref="UnmappedFieldRefreshInterval"/>. Asynchronous
 /// reloads happen in <see cref="EnsureFieldsAsync"/>; synchronous lookups only reload through a synchronous
 /// loader. A load that finds a requested field missing counts as that field's reload attempt.</para>
+/// <para><b>Failed loads.</b> A failed load is logged and retried after <see cref="UnmappedFieldRefreshInterval"/>;
+/// until then lookups use the last mapping that was loaded, or else the code mapping. With neither, every field would
+/// look unmapped, so loading and lookups throw <see cref="InvalidOperationException"/> instead. An index that doesn't
+/// exist is not a failure: it has no mapped fields.</para>
 /// <para><b>Merging.</b> The server mapping is authoritative. A code property contributes its children
 /// (multi-fields or object properties) only when the server property has the same client property type, and
 /// code-only properties are included. Neither mapping is modified. Dynamic templates are not simulated.</para>
@@ -39,6 +43,7 @@ public sealed class ElasticMappingResolver : IDisposable
     private static readonly TimeSpan _suppressedRefreshWarningInterval = TimeSpan.FromMinutes(1);
 
     private readonly TypeMapping? _codeMapping;
+    private readonly bool _hasCodeMapping;
     private readonly Inferrer? _inferrer;
     private readonly MappingCache _cache;
     private readonly ConditionalWeakTable<IProperty, ConcurrentDictionary<string, object>> _propertyMetadata = new();
@@ -52,7 +57,7 @@ public sealed class ElasticMappingResolver : IDisposable
     /// Creates a resolver backed by a synchronous mapping loader, which is called lazily and again when a field
     /// cannot be resolved (throttled by <see cref="UnmappedFieldRefreshInterval"/>).
     /// </summary>
-    /// <param name="getMapping">Returns the server mapping, or <see langword="null"/> when it is unavailable.</param>
+    /// <param name="getMapping">Returns the server mapping, or <see langword="null"/> when there is none (for example the index doesn't exist yet). Throw when it can't be read.</param>
     /// <param name="inferrer">Resolves property expressions and <see cref="Field"/> names.</param>
     /// <param name="timeProvider">The time provider used for refresh throttling.</param>
     /// <param name="logger">The logger.</param>
@@ -64,7 +69,7 @@ public sealed class ElasticMappingResolver : IDisposable
     /// <summary>Creates a resolver for a code mapping, optionally merged with a synchronously loaded server mapping.</summary>
     /// <param name="codeMapping">The mapping declared in code.</param>
     /// <param name="inferrer">Resolves property expressions in <paramref name="codeMapping"/> and <see cref="Field"/> names.</param>
-    /// <param name="getMapping">Returns the server mapping, or <see langword="null"/> when it is unavailable. When omitted only the code mapping is used.</param>
+    /// <param name="getMapping">Returns the server mapping, or <see langword="null"/> when there is none (for example the index doesn't exist yet). Throw when it can't be read. When omitted only the code mapping is used.</param>
     /// <param name="timeProvider">The time provider used for refresh throttling.</param>
     /// <param name="logger">The logger.</param>
     public ElasticMappingResolver(TypeMapping codeMapping, Inferrer? inferrer = null, Func<TypeMapping?>? getMapping = null,
@@ -77,6 +82,7 @@ public sealed class ElasticMappingResolver : IDisposable
         Func<CancellationToken, Task<TypeMapping?>>? getMappingAsync, TimeProvider? timeProvider, ILogger? logger)
     {
         _codeMapping = codeMapping;
+        _hasCodeMapping = codeMapping?.Properties?.Any() == true;
         _inferrer = inferrer;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
@@ -167,7 +173,7 @@ public sealed class ElasticMappingResolver : IDisposable
 
     /// <summary>
     /// Whether a current mapping is loaded, so <see cref="EnsureLoadedAsync"/> has nothing to do. Always
-    /// <see langword="true"/> for a resolver without a server loader. <see langword="false"/> after a failed load
+    /// <see langword="true"/> for a resolver without a server loader. <see langword="false"/> after a failed first load
     /// or <see cref="RefreshMapping"/> until the next successful load.
     /// </summary>
     public bool IsLoaded => _cache.Current.IsLoaded;
@@ -181,10 +187,11 @@ public sealed class ElasticMappingResolver : IDisposable
 
     /// <summary>Loads the mapping if it has not been loaded or was invalidated by <see cref="RefreshMapping"/>.</summary>
     /// <remarks>
-    /// Concurrent callers share one load; cancellation stops only this caller's wait. A load that fails is logged and
-    /// leaves only the code mapping available (and <see cref="IsLoaded"/> false); it is retried after
-    /// <see cref="UnmappedFieldRefreshInterval"/>. On return <see cref="CanResolveSynchronously"/> is <see langword="true"/>.
+    /// Concurrent callers share one load; cancellation stops only this caller's wait. When the load fails but an earlier
+    /// mapping or a code mapping is available, this returns and lookups use that (<see cref="IsLoaded"/> stays false).
+    /// On return <see cref="CanResolveSynchronously"/> is <see langword="true"/>.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">The mapping could not be loaded, none was loaded before, and there is no code mapping.</exception>
     /// <exception cref="TimeoutException">No mapping has ever been loaded and joining a load another caller started exceeded <see cref="MappingRefreshWaitTimeout"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public ValueTask EnsureLoadedAsync(CancellationToken cancellationToken = default)
@@ -210,6 +217,7 @@ public sealed class ElasticMappingResolver : IDisposable
     /// <param name="fields">The field names that the following synchronous lookups will use. Blank names are ignored.</param>
     /// <param name="cancellationToken">Cancels this caller's wait, not a shared load.</param>
     /// <returns>Whether every field was found.</returns>
+    /// <exception cref="InvalidOperationException">The mapping could not be loaded, none was loaded before, and there is no code mapping.</exception>
     /// <exception cref="TimeoutException">No mapping has ever been loaded and joining a load another caller started exceeded <see cref="MappingRefreshWaitTimeout"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public async ValueTask<bool> EnsureFieldsAsync(IEnumerable<string> fields, CancellationToken cancellationToken = default)
@@ -273,7 +281,7 @@ public sealed class ElasticMappingResolver : IDisposable
     /// <remarks>
     /// With a synchronous loader the next lookup reloads. Otherwise synchronous lookups keep using the previous
     /// mapping until <see cref="EnsureLoadedAsync"/> or <see cref="EnsureFieldsAsync"/> reloads it. If that reload
-    /// fails, the previous mapping is discarded and only the code mapping remains.
+    /// fails, the previous mapping stays in use; if the index no longer exists, only the code mapping remains.
     /// </remarks>
     public void RefreshMapping()
     {
@@ -291,7 +299,9 @@ public sealed class ElasticMappingResolver : IDisposable
     /// <param name="field">The field name, using dots for sub-fields and object properties.</param>
     /// <param name="followAlias">Whether to return the target of a field alias instead of the alias itself.</param>
     /// <returns>The mapping; <see cref="ElasticFieldMapping.Found"/> is <see langword="false"/> when the field is not mapped.</returns>
-    /// <exception cref="InvalidOperationException">The mapping has not been loaded and the resolver has no synchronous loader.</exception>
+    /// <exception cref="InvalidOperationException">The mapping has not been loaded and the resolver has no synchronous
+    /// loader, or it could not be loaded, none was loaded before, and there is no code mapping.</exception>
+    /// <exception cref="TimeoutException">No mapping has ever been loaded, there is no code mapping, and joining a load another caller started exceeded <see cref="MappingRefreshWaitTimeout"/>.</exception>
     public ElasticFieldMapping GetMapping(string field, bool followAlias = false)
     {
         ArgumentNullException.ThrowIfNull(field);
@@ -440,10 +450,12 @@ public sealed class ElasticMappingResolver : IDisposable
 
     /// <summary>Whether a property is analyzed.</summary>
     /// <remarks>
-    /// Only <c>text</c> properties with <c>index</c> unset or <see langword="true"/> are analyzed. Types such as
-    /// <c>match_only_text</c>, <c>search_as_you_type</c>, and <c>semantic_text</c> count as not analyzed.
+    /// <c>text</c>, <c>match_only_text</c>, and <c>search_as_you_type</c> properties are analyzed, unless <c>index</c>
+    /// is <see langword="false"/>. Other types, including <c>semantic_text</c>, count as not analyzed.
     /// </remarks>
-    public bool IsPropertyAnalyzed(IProperty? property) => property is TextProperty text && (text.Index ?? true);
+    public bool IsPropertyAnalyzed(IProperty? property) => property is MatchOnlyTextProperty
+        or TextProperty { Index: not false }
+        or SearchAsYouTypeProperty { Index: not false };
 
     /// <summary>Whether a field (following aliases) is mapped as <c>nested</c>.</summary>
     public bool IsNestedPropertyType(string field) => GetPropertyOrNull(field) is NestedProperty;
@@ -624,6 +636,8 @@ public sealed class ElasticMappingResolver : IDisposable
                 throw new InvalidOperationException(
                     $"The Elasticsearch mapping has not been loaded and the resolver has no synchronous loader. Await {nameof(EnsureLoadedAsync)} or {nameof(EnsureFieldsAsync)} (or use the asynchronous build methods) before resolving fields synchronously.");
             }
+
+            ThrowIfUnavailable(loadResult);
         }
 
         var mapping = Lookup(field, snapshot);
@@ -678,11 +692,45 @@ public sealed class ElasticMappingResolver : IDisposable
         var result = await _cache.LoadAsync(snapshot, cancellationToken).ConfigureAwait(false);
         if (result == LoadResult.WaitTimedOut && _cache.Current.Kind == SnapshotKind.Initial)
         {
-            throw new TimeoutException(
-                $"The Elasticsearch mapping load started by another caller did not complete within {MappingRefreshWaitTimeout}. Increase {nameof(MappingRefreshWaitTimeout)} if the mapping fetch is expected to take longer.");
+            throw CreateTimeoutException();
         }
 
+        ThrowIfUnavailable(result);
         return result;
+    }
+
+    /// <summary>
+    /// Loads the mapping synchronously if it must be loaded and can be, so a failure surfaces before any field is
+    /// resolved. Throws like <see cref="GetMapping(string, bool)"/> when no mapping is available.
+    /// </summary>
+    internal void EnsureLoaded()
+    {
+        var snapshot = _cache.Current;
+        if (snapshot.RequiresLoad)
+            ThrowIfUnavailable(_cache.HasSynchronousLoader ? _cache.Load(snapshot) : LoadResult.Unavailable);
+    }
+
+    /// <summary>
+    /// Throws when no mapping was ever loaded because loading failed and there is no code mapping to fall back to.
+    /// Treating every field as unmapped would silently build a different query.
+    /// </summary>
+    private void ThrowIfUnavailable(LoadResult result)
+    {
+        var current = _cache.Current;
+        if (_hasCodeMapping || current.IsLoaded || current.HasServerMapping)
+            return;
+
+        if (_cache.LoadException is { } exception)
+            throw new InvalidOperationException("The Elasticsearch mapping could not be loaded, and there is no earlier or code mapping to use instead.", exception);
+
+        if (result == LoadResult.WaitTimedOut && current.Kind == SnapshotKind.Initial)
+            throw CreateTimeoutException();
+    }
+
+    private TimeoutException CreateTimeoutException()
+    {
+        return new TimeoutException(
+            $"The Elasticsearch mapping load started by another caller did not complete within {MappingRefreshWaitTimeout}. Increase {nameof(MappingRefreshWaitTimeout)} if the mapping fetch is expected to take longer.");
     }
 
     /// <summary>Returns the fields that are not mapped in <paramref name="snapshot"/>, or <see langword="null"/> when all are.</summary>
@@ -837,7 +885,7 @@ public sealed class ElasticMappingResolver : IDisposable
     /// <summary>Creates a resolver for a code mapping built with a descriptor, optionally merged with a synchronously loaded server mapping.</summary>
     /// <param name="mappingBuilder">Builds the code mapping.</param>
     /// <param name="inferrer">Resolves the property expressions of the descriptor.</param>
-    /// <param name="getMapping">Returns the server mapping, or <see langword="null"/> when it is unavailable. When omitted only the code mapping is used.</param>
+    /// <param name="getMapping">Returns the server mapping, or <see langword="null"/> when there is none (for example the index doesn't exist yet). Throw when it can't be read. When omitted only the code mapping is used.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="timeProvider">The time provider used for refresh throttling.</param>
     public static ElasticMappingResolver Create<T>(Action<TypeMappingDescriptor<T>> mappingBuilder, Inferrer inferrer, Func<TypeMapping?>? getMapping = null,
@@ -895,7 +943,7 @@ public sealed class ElasticMappingResolver : IDisposable
     /// Creates a resolver backed only by an asynchronous mapping loader. Synchronous lookups throw until
     /// <see cref="EnsureLoadedAsync"/> or <see cref="EnsureFieldsAsync"/> has completed a load, and never reload.
     /// </summary>
-    /// <param name="getMappingAsync">Returns the server mapping, or <see langword="null"/> when it is unavailable. Receives the resolver lifetime token.</param>
+    /// <param name="getMappingAsync">Returns the server mapping, or <see langword="null"/> when there is none (for example the index doesn't exist yet). Throw when it can't be read. Receives the resolver lifetime token.</param>
     /// <param name="inferrer">Resolves <see cref="Field"/> names.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="timeProvider">The time provider used for refresh throttling.</param>

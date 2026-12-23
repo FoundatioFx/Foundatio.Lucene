@@ -31,7 +31,7 @@ Rules can also be set per request with `options.ValidationOptions`. Configure an
 | Option | Default | Effect |
 |---|---|---|
 | `AllowedFields` | empty (all) | Field names that may be used, as written by the user. A name also allows its sub-fields (`data` allows `data.age`). |
-| `RestrictedFields` | empty | Field names that may not be used, checked against the name as written and the resolved name, including sub-fields. |
+| `RestrictedFields` | empty | Field names that may not be used, checked against the name as written and the resolved name, including sub-fields. With Entity Framework, also the same column reached through navigations. |
 | `AllowLeadingWildcards` | `true` | Whether terms may start with `*` or `?`. |
 | `AllowUnresolvedFields` | `true` | Whether fields the resolvers (or the Elasticsearch mapping) can't resolve are allowed. The Entity Framework provider always rejects fields that aren't in the model. |
 | `AllowUnresolvedIncludes` | `false` | Whether `@include` references that can't be resolved are allowed. |
@@ -40,6 +40,7 @@ Rules can also be set per request with `options.ValidationOptions`. Configure an
 | `AllowedMaxSortFields` | 0 (no limit) | Maximum number of sort fields. |
 | `MaxIncludeDepth` | 10 | Maximum depth of nested includes. |
 | `MaxIncludeExpansions` | 100 | Maximum number of include expansions in one query. |
+| `MaxResolverLookups` | 1,000 | Maximum number of lookups one expression may need from each asynchronous resolver (fields, runtime fields, geo locations, nested filters). An expression that needs more is rejected before the resolver is called. |
 | `ShouldThrow` | `false` | Whether the `Validate` methods throw instead of returning an invalid result (building always throws). |
 
 When `AllowedFields` or `RestrictedFields` is configured, wildcard field names (`sec*:x`) are rejected, and terms without a field are checked against the default fields they search. Without default fields such terms are rejected too. The rules also filter the source that `tophits` aggregations return; see [Security](./security#restrict-fields).

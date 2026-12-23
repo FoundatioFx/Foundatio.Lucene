@@ -7,6 +7,23 @@ namespace Foundatio.Lucene.Elasticsearch.Tests.Unit;
 public class TermTranslationTests
 {
     [Theory]
+    [InlineData("field:Hello", "{'match':{'field':{'query':'Hello'}}}")]
+    [InlineData("field:\"Hello World\"", "{'match_phrase':{'field':{'query':'Hello World'}}}")]
+    public void BuildQuery_WithTextLikeTypes_BuildsFullTextQueries(string query, string expected)
+    {
+        foreach (var property in new IProperty[] { new TextProperty(), new MatchOnlyTextProperty(), new SearchAsYouTypeProperty() })
+        {
+            var parser = new ElasticsearchQueryParser(c =>
+            {
+                c.UseScoring = true;
+                c.UseMappings(new TypeMapping { Properties = new Properties { { "field", property } } });
+            });
+
+            ElasticAssert.Json(expected, parser.BuildQuery(query));
+        }
+    }
+
+    [Theory]
     [InlineData("text:1..5", "{'match':{'text':{'query':'1..5'}}}")]
     [InlineData("keyword:1..5", "{'term':{'keyword':{'value':'1..5'}}}")]
     [InlineData("text:john\\*", "{'match':{'text':{'query':'john*'}}}")]

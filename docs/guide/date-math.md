@@ -55,7 +55,7 @@ Rounding goes down to the start of the period, except for bounds that must inclu
 | `... TO now/d]` (inclusive upper) | up: end of today |
 | `... TO now/d}` (exclusive upper) | down: start of today |
 
-Dates that leave out components are rounded the same way, so `created:[2024-01 TO 2024-02]` covers all of January and February, and `created:<=2024-01-31` includes the whole day.
+Dates that leave out components are rounded the same way, so `created:[2024-01 TO 2024-02]` covers all of January and February, and `created:<=2024-01-31` includes the whole day. Rounding stops at the last date .NET supports, so `created:[2024-01-01 TO 9999-12-31]` works as an open-ended range.
 
 ## Time zones
 

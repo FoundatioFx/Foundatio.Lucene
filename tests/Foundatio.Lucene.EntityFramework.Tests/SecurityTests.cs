@@ -110,6 +110,59 @@ public class SecurityTests : IDisposable
         Assert.Throws<QueryValidationException>(() => _db.Employees.Where("name:x", allowed));
     }
 
+    [Theory]
+    [InlineData("manager.salary:>=100")]
+    [InlineData("reports.salary:>=100")]
+    [InlineData("department.employees.salary:>=100")]
+    [InlineData("name:x OR (manager.manager.salary:>=100)")]
+    [InlineData("_exists_:manager.salary")]
+    [InlineData("bosspay:>=100")]
+    [InlineData("@include:saved")]
+    [InlineData("80000")]
+    [InlineData("manager.address.city:x")]
+    [InlineData("department.company.departments.budget:1")]
+    public void BuildFilter_WithRestrictedColumnReachedThroughNavigation_RejectsQuery(string query)
+    {
+        // Arrange
+        var parser = new EntityFrameworkQueryParser(c =>
+        {
+            c.DefaultFields = ["age", "manager.salary"];
+            c.FieldMap = new FieldMap { { "bosspay", "Manager.Salary" } };
+            c.Includes = new Dictionary<string, string> { ["saved"] = "manager.salary:1" };
+            c.ValidationOptions = new QueryValidationOptions { RestrictedFields = { "salary", "address", "department.budget" } };
+        });
+
+        // Act
+        var ex = Assert.Throws<QueryValidationException>(() => _db.Employees.Where(query, parser));
+        var validation = parser.ValidateQuery<Employee>(query, new EntityFrameworkQueryOptions { Model = _db.Model });
+        Assert.Throws<QueryValidationException>(() => parser.Parse<Employee>(query, new EntityFrameworkQueryOptions { Model = _db.Model }));
+
+        // Assert
+        Assert.Equal(QueryErrorCode.FieldRestricted, Assert.Single(ex.Errors).Code);
+        Assert.Equal(QueryErrorCode.FieldRestricted, Assert.Single(validation.ValidationErrors).Code);
+    }
+
+    [Fact]
+    public void BuildSort_WithRestrictedColumnReachedThroughNavigation_RejectsSort()
+    {
+        var parser = new EntityFrameworkQueryParser(c => c.ValidationOptions = new QueryValidationOptions { RestrictedFields = { "salary" } });
+
+        var ex = Assert.Throws<QueryValidationException>(() => _db.Employees.OrderBy("-manager.salary", parser));
+
+        Assert.Equal(QueryErrorCode.FieldRestricted, Assert.Single(ex.Errors).Code);
+        Assert.NotEmpty(_db.Employees.OrderBy("-manager.age", parser));
+    }
+
+    [Fact]
+    public void BuildFilter_WithRestrictedColumn_AllowsSameNameOnOtherEntities()
+    {
+        var parser = new EntityFrameworkQueryParser(c => c.ValidationOptions = new QueryValidationOptions { RestrictedFields = { "name" } });
+
+        Assert.NotEmpty(_db.Employees.Where("department.name:Engineering", parser));
+        Assert.Throws<QueryValidationException>(() => _db.Employees.Where("name:x", parser));
+        Assert.Throws<QueryValidationException>(() => _db.Employees.Where("manager.name:x", parser));
+    }
+
     [Fact]
     public void BuildFilter_WithLeadingWildcardsDisallowed_RejectsLeadingWildcards()
     {

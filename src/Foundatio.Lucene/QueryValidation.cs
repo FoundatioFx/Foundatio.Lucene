@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 using Foundatio.Lucene.Visitors;
 
 namespace Foundatio.Lucene;
@@ -75,6 +76,13 @@ public class QueryValidationOptions
     /// Defaults to 100.
     /// </summary>
     public int MaxIncludeExpansions { get; set; } = 100;
+
+    /// <summary>
+    /// The maximum number of lookups one query, sort, or aggregation expression may need from each asynchronous
+    /// resolver, such as one per distinct field name for a field resolver. An expression that needs more is rejected
+    /// without calling the resolver. Defaults to 1,000. Includes are limited by <see cref="MaxIncludeExpansions"/>.
+    /// </summary>
+    public int MaxResolverLookups { get; set; } = 1000;
 
     internal static QueryValidationOptions Default { get; } = new();
 }
@@ -228,12 +236,13 @@ public class QueryValidationResult
     }
 
     /// <summary>
-    /// Throws a <see cref="QueryValidationException"/> when there are validation errors.
+    /// Throws a <see cref="QueryValidationException"/> when there are validation errors. Its
+    /// <see cref="Exception.InnerException"/> is the first <see cref="QueryValidationError.Exception"/>, if any.
     /// </summary>
     public void ThrowIfInvalid()
     {
         if (!IsValid)
-            throw new QueryValidationException($"Invalid {QueryType.ToString().ToLowerInvariant()}: {Message}", this);
+            throw new QueryValidationException($"Invalid {QueryType.ToString().ToLowerInvariant()}: {Message}", this, ValidationErrors.Find(e => e.Exception is not null)?.Exception);
     }
 
     /// <summary>
@@ -250,6 +259,13 @@ public class QueryValidationResult
 /// <param name="Code">The error classification.</param>
 public sealed record QueryValidationError(string Message, int Position = -1, QueryErrorCode Code = QueryErrorCode.ValidationError)
 {
+    /// <summary>
+    /// The exception that caused the error, for example one thrown by a resolver callback, or null. Log it, but don't
+    /// show it to users: unlike <see cref="Message"/> it can contain details of your systems.
+    /// </summary>
+    [JsonIgnore]
+    public Exception? Exception { get; init; }
+
     /// <inheritdoc/>
     public override string ToString() => Position >= 0 ? $"[{Position}] {Message}" : Message;
 }

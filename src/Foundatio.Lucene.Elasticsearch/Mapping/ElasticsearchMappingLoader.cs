@@ -1,6 +1,7 @@
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.IndexManagement;
 using Elastic.Clients.Elasticsearch.Mapping;
+using Elastic.Transport;
 using Microsoft.Extensions.Logging;
 
 namespace Foundatio.Lucene.Elasticsearch;
@@ -13,10 +14,12 @@ namespace Foundatio.Lucene.Elasticsearch;
 /// When the target resolves to several indices, their mappings are merged in descending ordinal order of index
 /// name, so for date or rollover suffixed indices the newest index is authoritative. A field whose type differs
 /// between indices keeps the type from the first index in that order and is logged; fields that exist in only
-/// some indices are included.
+/// some indices are included. A target that doesn't exist has no mapping (null); any other failure throws.
 /// </remarks>
 internal sealed class ElasticsearchMappingLoader
 {
+    private const int NotFound = 404;
+
     private static readonly MappingMerger _anonymousMerger = new();
 
     private readonly ElasticsearchClient _client;
@@ -33,14 +36,26 @@ internal sealed class ElasticsearchMappingLoader
 
     public TypeMapping? Load()
     {
-        var response = _client.Indices.GetMapping(new GetMappingRequest(_indices));
-        return GetMapping(response);
+        try
+        {
+            return GetMapping(_client.Indices.GetMapping(new GetMappingRequest(_indices)));
+        }
+        catch (TransportException ex) when (ex.ApiCallDetails?.HttpStatusCode == NotFound)
+        {
+            return IndexNotFound(ex.Message);
+        }
     }
 
     public async Task<TypeMapping?> LoadAsync(CancellationToken cancellationToken)
     {
-        var response = await _client.Indices.GetMappingAsync(new GetMappingRequest(_indices), cancellationToken).ConfigureAwait(false);
-        return GetMapping(response);
+        try
+        {
+            return GetMapping(await _client.Indices.GetMappingAsync(new GetMappingRequest(_indices), cancellationToken).ConfigureAwait(false));
+        }
+        catch (TransportException ex) when (ex.ApiCallDetails?.HttpStatusCode == NotFound)
+        {
+            return IndexNotFound(ex.Message);
+        }
     }
 
     private TypeMapping? GetMapping(GetMappingResponse response)
@@ -51,9 +66,11 @@ internal sealed class ElasticsearchMappingLoader
         if (!response.IsValidResponse)
         {
             response.TryGetOriginalException(out var exception);
-            _logger.LogWarning(exception, "Unable to get server mapping for {Target}: [{StatusCode}] {Reason}",
-                _indices, response.ApiCallDetails?.HttpStatusCode, response.ElasticsearchServerError?.Error?.Reason ?? exception?.Message);
-            return null;
+            int? statusCode = response.ApiCallDetails?.HttpStatusCode;
+            string? reason = response.ElasticsearchServerError?.Error?.Reason ?? exception?.Message;
+            return statusCode == NotFound
+                ? IndexNotFound(reason)
+                : throw new InvalidOperationException($"Unable to get server mapping for {_indices}: [{statusCode}] {reason}", exception);
         }
 
         var indices = response.Mappings?
@@ -71,6 +88,12 @@ internal sealed class ElasticsearchMappingLoader
             return indices[0].Value.Mappings;
 
         return MergeIndexMappings(indices);
+    }
+
+    private TypeMapping? IndexNotFound(string? reason)
+    {
+        _logger.LogWarning("Server mapping for {Target} was not found: {Reason}", _indices, reason);
+        return null;
     }
 
     private TypeMapping MergeIndexMappings(List<KeyValuePair<string, IndexMappingRecord>> indices)

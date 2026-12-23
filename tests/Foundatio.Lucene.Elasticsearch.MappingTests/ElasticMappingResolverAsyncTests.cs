@@ -92,6 +92,33 @@ public class ElasticMappingResolverAsyncTests(ITestOutputHelper output) : Mappin
     }
 
     [Fact]
+    public async Task EnsureLoadedAsync_WhenLoadFailsWithoutCodeMapping_ThrowsUntilALoadSucceeds()
+    {
+        // Arrange
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        bool serverUnavailable = true;
+        using var resolver = ElasticMappingResolver.CreateWithAsyncLoader(
+            _ => serverUnavailable ? Task.FromException<TypeMapping?>(new InvalidOperationException("Elasticsearch is unavailable")) : Task.FromResult<TypeMapping?>(CreateTextOnlyMapping("name")),
+            Inferrer, Logger, timeProvider);
+
+        // Act
+        var loadException = await Record.ExceptionAsync(() => resolver.EnsureLoadedAsync(TestCancellationToken).AsTask());
+        var throttledException = await Record.ExceptionAsync(async () => await resolver.EnsureFieldsAsync(["name"], TestCancellationToken));
+        var lookupException = Record.Exception(() => resolver.GetMapping("name"));
+        serverUnavailable = false;
+        timeProvider.Advance(resolver.UnmappedFieldRefreshInterval);
+        bool found = await resolver.EnsureFieldsAsync(["name"], TestCancellationToken);
+
+        // Assert
+        Assert.All([loadException, throttledException, lookupException], exception =>
+        {
+            Assert.IsType<InvalidOperationException>(exception);
+            Assert.Equal("Elasticsearch is unavailable", exception.InnerException?.Message);
+        });
+        Assert.True(found);
+    }
+
+    [Fact]
     public async Task GetMapping_WithAsyncOnlyLoaderAndMissingField_DoesNotReloadSynchronously()
     {
         // Arrange

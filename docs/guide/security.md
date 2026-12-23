@@ -9,6 +9,7 @@ Queries usually come from end users, so treat them as untrusted input. Foundatio
 | Stack exhaustion from deeply nested parentheses | `LuceneParserOptions.MaxDepth` (default 100) turns deeper nesting into a parse error. Parsing is iterative everywhere else and linear in the query length. |
 | Recursive or self-referencing includes | Detected and reported as validation errors. |
 | Include "bombs" (includes that reference other includes many times) | `QueryValidationOptions.MaxIncludeDepth` (default 10) and `MaxIncludeExpansions` (default 100). |
+| Queries that name many fields or places, each needing a lookup | `QueryValidationOptions.MaxResolverLookups` (default 1,000) per asynchronous resolver. The query is rejected before any of those lookups start. |
 | Malformed input | Parsing never throws; every error is reported with its position. |
 | Unresolved includes | Rejected by default (`AllowUnresolvedIncludes = false`). |
 | Mutating shared state | Parsers, visitors, and options are thread-safe; caller documents and options are never modified. |
@@ -35,6 +36,8 @@ The rules are enforced every time a query, sort, or aggregation is built, not on
 
 - `AllowedFields` matches field names as the user wrote them (before aliases are resolved). An allowed name also allows its sub-fields.
 - `RestrictedFields` is checked against both the name as written and the resolved name, including sub-fields, so a restricted field can't be reached through an alias, an include, or a sub-field such as `.keyword`.
+- With Entity Framework, a restricted field is also rejected when it is reached through navigations (`manager.salary` when `salary` is restricted). See [Restricting fields](./entity-framework#restricting-fields).
+- Names as written are checked before asynchronous resolvers run, so a rejected query doesn't cause lookups.
 - Includes are expanded before validation, so a saved query can't smuggle in a restricted field.
 - When either list is configured, wildcard field names (`secr*:x`, `_exists_:secr*`) are rejected because they can't be checked.
 - Terms without a field are validated against the default fields they search. When there are no default fields, they are rejected, because Elasticsearch would search every field.
@@ -67,10 +70,12 @@ validation.AllowUnresolvedFields = false;
 
 ## Handling errors
 
-Building throws `QueryValidationException` for anything wrong with the user's input: syntax errors (with their positions and parse error codes) and rule violations alike. It derives from `QueryException`, carries an error code, and is safe to show to users: messages describe the query, never your data. Use the `TryBuild*` methods to get a result instead of an exception:
+Building throws `QueryValidationException` for anything wrong with the user's input: syntax errors (with their positions and parse error codes) and rule violations alike. It derives from `QueryException`, carries an error code, and its message is safe to show to users: it describes the query, never your data. When a resolver callback fails, the message only says what couldn't be resolved, and the original exception is the `InnerException`: log it, but don't send it (or `exception.ToString()`) to users. Use the `TryBuild*` methods to get a result instead of an exception:
 
 ```csharp
 var result = parser.TryBuildQuery(userQuery);
 if (!result.IsSuccess)
     return Results.BadRequest(new { error = result.ErrorMessage });
 ```
+
+Failures that aren't about the query, such as an Elasticsearch mapping that can't be loaded, are thrown as other exceptions, also by `TryBuild*`, so they aren't reported to users as a bad request.

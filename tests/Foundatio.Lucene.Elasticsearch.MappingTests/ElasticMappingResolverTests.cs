@@ -565,8 +565,9 @@ public class ElasticMappingResolverTests(ITestOutputHelper output) : MappingTest
     [Theory]
     [InlineData("text", true)]
     [InlineData("text-not-indexed", false)]
-    [InlineData("match_only_text", false)]
-    [InlineData("search_as_you_type", false)]
+    [InlineData("match_only_text", true)]
+    [InlineData("search_as_you_type", true)]
+    [InlineData("search_as_you_type-not-indexed", false)]
     [InlineData("keyword", false)]
     [InlineData("long", false)]
     [InlineData("date", false)]
@@ -581,6 +582,7 @@ public class ElasticMappingResolverTests(ITestOutputHelper output) : MappingTest
             "text-not-indexed" => new TextProperty { Index = false },
             "match_only_text" => new MatchOnlyTextProperty(),
             "search_as_you_type" => new SearchAsYouTypeProperty(),
+            "search_as_you_type-not-indexed" => new SearchAsYouTypeProperty { Index = false },
             "missing" => null,
             _ => CreateProperty(propertyType)
         };

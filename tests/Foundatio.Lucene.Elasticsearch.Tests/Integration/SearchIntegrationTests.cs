@@ -94,6 +94,21 @@ public sealed class SearchIntegrationTests(ElasticsearchFixture fixture)
         Assert.Equal(["name"], sources.SelectMany(s => s.EnumerateObject()).Select(p => p.Name).Distinct());
     }
 
+    [Theory]
+    [InlineData("title.log:LUCENE", 1)]
+    [InlineData("title.log:\"design patterns\"", 1)]
+    [InlineData("title.log:(lucene OR database)", 2)]
+    [InlineData("title.log:elastic*", 1)]
+    [InlineData("title.suggest:LUCENE", 1)]
+    [InlineData("title.suggest:\"design patterns\"", 1)]
+    public async Task BuildQuery_WithTextLikeTypes_MatchesAnalyzedText(string query, int expected)
+    {
+        var response = await fixture.SearchAsync<object>(SearchData.Index, CreateParser().BuildQuery(query), null, TestContext.Current.CancellationToken);
+
+        Assert.True(response.IsValidResponse, response.DebugInformation);
+        Assert.Equal(expected, response.Total);
+    }
+
     [Fact]
     public async Task BuildAggregations_WithDateHistogramTimeZoneOffsetAndBounds_IsAccepted()
     {

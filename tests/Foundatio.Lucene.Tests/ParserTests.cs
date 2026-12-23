@@ -64,6 +64,13 @@ public class ParserTests
     [InlineData("book.*:quick", "book.*:quick")]
     [InlineData("date:2024-01-01T10:30:00", "date:2024-01-01T10:30:00")]
     [InlineData("time:12:30", "time:12:30")]
+    [InlineData("time:(10:30:00 OR 11:15:00)", "time:(group (bool ?10:30:00 ?11:15:00))")]
+    [InlineData("time:(2024-01-01T10:30:00 OR 2024-01-01T11:15:00.5+05:30)", "time:(group (bool ?2024-01-01T10:30:00 ?2024-01-01T11:15:00.5+05:30))")]
+    [InlineData("time:((10:30 OR 11:15) -12:00)", "time:(group (bool +(group (bool ?10:30 ?11:15)) -12:00))")]
+    [InlineData("time:(10:30) 5:x", "(bool +time:(group 10:30) +5:x)")]
+    [InlineData("a:(field1:2 b:3)", "a:(group (bool +field1:2 +b:3))")]
+    [InlineData("a:(\\10:30)", "a:(group 10:30)")]
+    [InlineData("(10:30)", "(group 10:30)")]
     [InlineData("title:/ab\\/c/", "title:/ab\\/c/")]
     [InlineData("@include:saved", "@include:saved")]
     [InlineData("@include:\"saved query\"", "@include:\"saved query\"")]
@@ -372,7 +379,7 @@ public class ParserTests
             "price:[1 TO 5]", "price:{* TO 5]", "name:[\"a b\" TO \"c d\"]", "price:>=5", "price:<-5",
             "date:<=2024-01-01T10:30:00", "date:[2024-01-01 TO *]^\"America/Chicago\"", "_exists_:a", "_missing_:a",
             "a:*", "*:*", "/re[g]ex/^2", "@include:\"a b\"", "(a)^2", "a:(b c)^3", "\"a\"~", "foo^0.125",
-            "terms:(status @missing:none min:created~5)", "foo~AUTO\\:3,6", "foo^\\+2", "foo~\\\\x"
+            "terms:(status @missing:none min:created~5)", "time:(10:30:00 OR 11:15)", "a:(\\10:30 b1:2)", "a:(b:(\\10:30))", "foo~AUTO\\:3,6", "foo^\\+2", "foo~\\\\x"
         ];
 
         foreach (string query in queries)

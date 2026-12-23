@@ -18,6 +18,7 @@ internal sealed class FilterExpressionBuilder
 {
     private readonly DateTimeOffset _now;
     private int _parameterCount;
+    private bool _isUnfitCustomValue;
 
     public FilterExpressionBuilder(EntityFrameworkQueryVisitorContext context)
     {
@@ -198,6 +199,7 @@ internal sealed class FilterExpressionBuilder
             return Fail(node, $"Terms without a field ({QueryStringBuilder.ToQueryString(node)}) require default fields to be configured.", QueryErrorCode.UnresolvedField);
 
         int errors = Result.ValidationErrors.Count;
+        bool fits = false;
         var predicates = new List<Expression>(defaultFields.Length);
         foreach (string defaultField in defaultFields)
         {
@@ -205,15 +207,19 @@ internal sealed class FilterExpressionBuilder
             if (!TryGetField(new FieldScope(resolved, defaultField), node, out var info))
                 continue;
 
+            _isUnfitCustomValue = false;
             var predicate = BuildFieldPredicate(info, node, Context.DefaultSearchOperator, lenient: true);
-            if (predicate is not null)
-                predicates.Add(predicate);
+            if (predicate is null)
+                continue;
+
+            predicates.Add(predicate);
+            fits |= !_isUnfitCustomValue;
         }
 
         if (Result.ValidationErrors.Count > errors)
             return null;
 
-        if (predicates.Count == 0)
+        if (!fits)
             return Fail(node, $"The query ({QueryStringBuilder.ToQueryString(node)}) is not valid for any of the default fields ({string.Join(", ", defaultFields)}).", QueryErrorCode.TypeConversionError);
 
         return ExpressionHelpers.AnyOf(predicates);
@@ -285,7 +291,7 @@ internal sealed class FilterExpressionBuilder
 
     private Expression? BuildMemberPredicate(Expression instance, EntityFieldInfo field, QueryNode node, SearchOperator? searchOperator, bool lenient, out bool handledByCustomBuilder)
     {
-        handledByCustomBuilder = TryBuildCustom(instance, field, node, searchOperator, out var custom);
+        handledByCustomBuilder = TryBuildCustom(instance, field, node, searchOperator, lenient, out var custom);
         if (handledByCustomBuilder)
             return custom;
 
@@ -301,16 +307,19 @@ internal sealed class FilterExpressionBuilder
         return predicate is null ? null : Any(member, element, predicate);
     }
 
-    private bool TryBuildCustom(Expression instance, EntityFieldInfo field, QueryNode node, SearchOperator? searchOperator, out Expression? expression)
+    private bool TryBuildCustom(Expression instance, EntityFieldInfo field, QueryNode node, SearchOperator? searchOperator, bool lenient, out Expression? expression)
     {
         expression = null;
         var builder = Context.CustomFieldExpressionBuilder;
         if (builder is null)
             return false;
 
-        expression = builder(new CustomFieldContext(this, field, node, instance, searchOperator));
+        var customContext = new CustomFieldContext(this, field, node, instance, searchOperator, lenient);
+        expression = builder(customContext);
         if (expression is null)
             return false;
+
+        _isUnfitCustomValue = customContext.IsUnfit;
 
         if (expression.Type != typeof(bool))
             expression = Fail(node, $"The custom field expression for ({field.FullName}) must return a boolean predicate.", QueryErrorCode.ExpressionBuildError);
@@ -318,16 +327,14 @@ internal sealed class FilterExpressionBuilder
         return true;
     }
 
-    internal Expression BuildDefaultForMember(Expression member, EntityFieldInfo field, QueryNode node, SearchOperator? searchOperator)
+    internal Expression? BuildDefaultForMember(Expression member, EntityFieldInfo field, QueryNode node, SearchOperator? searchOperator, bool lenient)
     {
-        var predicate = node switch
+        return node switch
         {
             ExistsNode => Exists(member),
             MissingNode => ExpressionHelpers.Not(Exists(member)),
-            _ => BuildValuePredicate(member, field, node, searchOperator, lenient: false)
+            _ => BuildValuePredicate(member, field, node, searchOperator, lenient)
         };
-
-        return predicate ?? ExpressionHelpers.False;
     }
 
     private Expression? BuildExists(QueryNode node, FieldScope scope, bool missing)
@@ -344,7 +351,7 @@ internal sealed class FilterExpressionBuilder
         bool handledByCustomBuilder = false;
         var exists = BuildPath(field, instance =>
         {
-            if (TryBuildCustom(instance, field, node, searchOperator: null, out var custom))
+            if (TryBuildCustom(instance, field, node, searchOperator: null, lenient: false, out var custom))
             {
                 handledByCustomBuilder = true;
                 return custom;

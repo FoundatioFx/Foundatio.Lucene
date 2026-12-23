@@ -125,7 +125,16 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         ArgumentNullException.ThrowIfNull(query);
         var parsed = LuceneQuery.Parse(query, context.ParserOptions);
         if (parsed.IsSuccess)
-            await ResolveQueryAsync(parsed.Document, context, cancellationToken).ConfigureAwait(false);
+        {
+            try
+            {
+                await ResolveQueryAsync(parsed.Document, context, cancellationToken).ConfigureAwait(false);
+            }
+            catch (QueryValidationException)
+            {
+                return FinishValidation(context);
+            }
+        }
 
         context.IsResolved = true;
         return ValidateQuery(query, context);
@@ -177,6 +186,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
                 .Select(f => f.OriginalField)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            CheckLookups(QueryType.Sort, fields, fields, context);
             await ResolveFieldsAsync(fields, context, cancellationToken).ConfigureAwait(false);
             await OnResolveAsync(QueryType.Sort, document, ResolveFields(fields, context), context, cancellationToken).ConfigureAwait(false);
         }
@@ -216,7 +226,11 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
             var document = await ExpandAsync(parsed.Document, QueryType.Aggregation, context, cancellationToken).ConfigureAwait(false);
             var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var sourceFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            CollectAggregationFields(AggregationExpressionParser.FromDocument(document, new QueryValidationResult()), context, fields, sourceFields);
+            bool returnsSource = CollectAggregationFields(AggregationExpressionParser.FromDocument(document, new QueryValidationResult()), fields, sourceFields);
+
+            CheckLookups(QueryType.Aggregation, fields, fields.Union(sourceFields, StringComparer.OrdinalIgnoreCase).ToList(), context);
+            if (returnsSource && context.ValidationOptions is { } options)
+                sourceFields.UnionWith(options.AllowedFields.Concat(options.RestrictedFields).Where(f => !QueryValidator.IsPattern(f)));
 
             await ResolveFieldsAsync(fields.Concat(sourceFields), context, cancellationToken).ConfigureAwait(false);
             await OnResolveAsync(QueryType.Aggregation, document, ResolveFields(fields, context), context, cancellationToken).ConfigureAwait(false);
@@ -253,8 +267,13 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         _ => BaseConfiguration.QueryVisitor
     };
 
-    private static void CollectAggregationFields(List<AggregationExpression> aggregations, TContext context, HashSet<string> fields, HashSet<string> sourceFields)
+    /// <summary>
+    /// Collects the fields aggregations use and the source fields they name. Returns whether any returns source, which
+    /// the provider filters by the field rules, so it needs the storage names of their fields too.
+    /// </summary>
+    private static bool CollectAggregationFields(List<AggregationExpression> aggregations, HashSet<string> fields, HashSet<string> sourceFields)
     {
+        bool returnsSource = false;
         foreach (var aggregation in aggregations)
         {
             if (!QueryValidator.IsSpecialField(aggregation))
@@ -262,16 +281,15 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
 
             if (aggregation.Type == AggregationTypes.TopHits)
             {
-                // The provider filters the returned source with these, so it needs their storage names.
+                returnsSource = true;
                 var names = aggregation.GetModifiers("include").Concat(aggregation.GetModifiers("exclude")).Select(m => m.Value);
-                if (context.ValidationOptions is { } options)
-                    names = names.Concat(options.AllowedFields).Concat(options.RestrictedFields);
-
                 sourceFields.UnionWith(names.Where(f => f.Length > 0 && !QueryValidator.IsPattern(f)));
             }
 
-            CollectAggregationFields(aggregation.Aggregations, context, fields, sourceFields);
+            returnsSource |= CollectAggregationFields(aggregation.Aggregations, fields, sourceFields);
         }
+
+        return returnsSource;
     }
 
     private static Dictionary<string, string> ResolveFields(IEnumerable<string> fields, TContext context)
@@ -301,6 +319,8 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
     /// field resolution on a copy of the query to find the fields it will use, resolves those fields with the async
     /// field resolver, then calls <see cref="OnResolveAsync"/> with the resolved field names.
     /// </summary>
+    /// <exception cref="QueryValidationException">The query uses fields that the validation options don't permit, or
+    /// needs more than <see cref="QueryValidationOptions.MaxResolverLookups"/> lookups. No resolver is called for them.</exception>
     protected async ValueTask ResolveQueryAsync(QueryDocument document, TContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -308,9 +328,14 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
 
         document = await ExpandAsync(document, QueryType.Query, context, cancellationToken).ConfigureAwait(false);
         var fields = document.GetReferencedFields();
+        var writtenFields = GetWrittenFields(document);
         if (context.DefaultFields is { Length: > 0 } defaultFields && UsesDefaultFields(document))
+        {
             fields.UnionWith(defaultFields);
+            writtenFields.UnionWith(defaultFields.Where(f => !string.IsNullOrEmpty(f)));
+        }
 
+        CheckLookups(QueryType.Query, writtenFields, fields, context);
         await ResolveFieldsAsync(fields, context, cancellationToken).ConfigureAwait(false);
         await OnResolveAsync(QueryType.Query, document, ResolveFields(fields, context), context, cancellationToken).ConfigureAwait(false);
         context.IsResolved = true;
@@ -422,7 +447,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
                 foreach (var (name, text, error) in results)
                 {
                     if (error is not null)
-                        context.ValidationResult.AddError(error, code: QueryErrorCode.UnresolvedInclude);
+                        context.ValidationResult.ValidationErrors.Add(new QueryValidationError($"Include ({name}) could not be resolved because the include resolver failed.", Code: QueryErrorCode.UnresolvedInclude) { Exception = error });
                     else if (text is not null)
                         includes[name] = text;
                 }
@@ -447,7 +472,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         return true;
     }
 
-    private static async Task<(string Name, string? Text, string? Error)> ResolveIncludeAsync(IncludeResolver resolver, string name, TContext context, CancellationToken cancellationToken)
+    private static async Task<(string Name, string? Text, Exception? Error)> ResolveIncludeAsync(IncludeResolver resolver, string name, TContext context, CancellationToken cancellationToken)
     {
         try
         {
@@ -455,7 +480,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return (name, null, $"Error in include resolver callback when resolving include ({name}): {ex.Message}");
+            return (name, null, ex);
         }
     }
 
@@ -504,6 +529,76 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         _ => false
     };
 
+    /// <summary>
+    /// Rejects an expression before anything is looked up for it when the field rules don't permit a field as written,
+    /// or it has too many fields. The pipeline applies the rules again, to resolved names too.
+    /// </summary>
+    private void CheckLookups(QueryType type, ICollection<string> writtenFields, ICollection<string> lookups, TContext context)
+    {
+        if (!RequiresResolution(context))
+            return;
+
+        if (context.ValidationOptions is { } options && ValidatesResolvedFields(type))
+        {
+            var written = new QueryValidationResult { QueryType = type };
+            written.ReferencedFields.UnionWith(writtenFields);
+            ValidationVisitor.ApplyFieldRules(options, written);
+            if (!written.IsValid)
+            {
+                context.ValidationResult.ReferencedFields.UnionWith(writtenFields);
+                context.ValidationResult.ValidationErrors.AddRange(written.ValidationErrors);
+                context.ValidationResult.ThrowIfInvalid();
+            }
+        }
+
+        if (context.AsyncFieldResolver is not null)
+            EnsureLookupsAllowed(lookups.Count, "field", context);
+    }
+
+    /// <summary>
+    /// The field names as the user wrote them, which visitors that rename fields themselves record on the node.
+    /// </summary>
+    private static HashSet<string> GetWrittenFields(QueryDocument document)
+    {
+        var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        document.Walk(node =>
+        {
+            if (node is IFieldNode { Field: { Length: > 0 } field } && !QueryNodeExtensions.IsSpecialField(node, field))
+                fields.Add(node.GetData<string>(QueryNodeExtensions.OriginalFieldKey) ?? field);
+        });
+
+        return fields;
+    }
+
+    /// <summary>
+    /// Whether the fields are validated as soon as they are resolved, so no visitor can remove one before that.
+    /// </summary>
+    private bool ValidatesResolvedFields(QueryType type)
+    {
+        return type != QueryType.Query || BaseConfiguration.QueryVisitor.Visitors
+            .SkipWhile(v => v is not (FieldResolverQueryVisitor or ValidationVisitor))
+            .FirstOrDefault(v => v is not FieldResolverQueryVisitor)?.GetType() == typeof(ValidationVisitor);
+    }
+
+    /// <summary>
+    /// Throws a <see cref="QueryValidationException"/> when an expression needs more lookups from one asynchronous
+    /// resolver than <see cref="QueryValidationOptions.MaxResolverLookups"/> allows. Providers call this before they
+    /// start lookups whose number depends on the expression.
+    /// </summary>
+    /// <param name="count">The number of lookups needed.</param>
+    /// <param name="kind">What is looked up, for the error message (for example <c>field</c>).</param>
+    /// <param name="context">The context of the expression.</param>
+    protected static void EnsureLookupsAllowed(int count, string kind, TContext context)
+    {
+        int max = (context.ValidationOptions ?? QueryValidationOptions.Default).MaxResolverLookups;
+        if (count <= max)
+            return;
+
+        var result = context.ValidationResult;
+        result.AddError($"{result.QueryType} needs {count} {kind} lookups, which exceeds the allowed maximum of {max}.");
+        result.ThrowIfInvalid();
+    }
+
     private static async ValueTask ResolveFieldsAsync(IEnumerable<string> fields, TContext context, CancellationToken cancellationToken)
     {
         var resolver = context.AsyncFieldResolver;
@@ -515,11 +610,11 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         {
             try
             {
-                return (Name: name, Resolved: await resolver(name, context, cancellationToken).ConfigureAwait(false), Error: (string?)null);
+                return (Name: name, Resolved: await resolver(name, context, cancellationToken).ConfigureAwait(false), Error: (Exception?)null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                return (Name: name, Resolved: (string?)null, Error: $"Error in field resolver callback when resolving field ({name}): {ex.Message}");
+                return (Name: name, Resolved: (string?)null, Error: ex);
             }
         })).ConfigureAwait(false);
 
@@ -538,7 +633,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         foreach (var (name, value, error) in results)
         {
             if (error is not null)
-                context.ValidationResult.AddError(error, code: QueryErrorCode.UnresolvedField);
+                context.ValidationResult.ValidationErrors.Add(new QueryValidationError($"Field ({name}) could not be resolved because the field resolver failed.", Code: QueryErrorCode.UnresolvedField) { Exception = error });
 
             resolved[name] = value;
         }

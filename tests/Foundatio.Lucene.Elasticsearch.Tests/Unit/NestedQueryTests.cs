@@ -368,7 +368,9 @@ public class NestedQueryTests
 
         var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("resellers.price:10", cancellationToken: TestContext.Current.CancellationToken).AsTask());
 
-        Assert.Contains("tenant lookup failed", exception.Message);
+        Assert.Contains("could not be resolved", exception.Message);
+        Assert.DoesNotContain("tenant lookup failed", exception.Message);
+        Assert.Equal("tenant lookup failed", exception.InnerException?.Message);
     }
 
     [Fact]
@@ -406,12 +408,37 @@ public class NestedQueryTests
     }
 
     [Fact]
+    public async Task BuildQueryAsync_WithTooManyNestedFilterLookups_RejectsQueryWithoutLookups()
+    {
+        // Arrange
+        int calls = 0;
+        var parser = TestMapping.CreateParser(c =>
+        {
+            c.ValidationOptions = new QueryValidationOptions { MaxResolverLookups = 1 };
+            c.NestedFilterResolver = (_, _, _) =>
+            {
+                calls++;
+                return ValueTask.FromResult<Query?>(null);
+            };
+        });
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("keyword:x resellers.name:a resellers.price:10", cancellationToken: TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Contains("2 nested filter lookups", exception.Message);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
     public async Task BuildQueryAsync_WithNestedFilterResolverTimeout_ThrowsValidationException()
     {
         var parser = TestMapping.CreateParser(c => c.NestedFilterResolver = (_, _, _) => throw new TaskCanceledException("lookup timed out"));
 
         var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("resellers.price:10", cancellationToken: TestContext.Current.CancellationToken).AsTask());
 
-        Assert.Contains("lookup timed out", exception.Message);
+        Assert.Contains("could not be resolved", exception.Message);
+        Assert.DoesNotContain("lookup timed out", exception.Message);
+        Assert.Equal("lookup timed out", exception.InnerException?.Message);
     }
 }

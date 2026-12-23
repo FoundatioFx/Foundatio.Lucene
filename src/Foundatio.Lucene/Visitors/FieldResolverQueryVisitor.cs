@@ -80,7 +80,7 @@ public class FieldResolverQueryVisitor : QueryVisitor
         }
         catch (Exception ex)
         {
-            context.ValidationResult.AddError($"Error in field resolver callback when resolving field ({field}): {ex.Message}", code: QueryErrorCode.UnresolvedField);
+            context.ValidationResult.ValidationErrors.Add(new QueryValidationError($"Field ({field}) could not be resolved because the field resolver failed.", Code: QueryErrorCode.UnresolvedField) { Exception = ex });
             resolved = field;
             return false;
         }

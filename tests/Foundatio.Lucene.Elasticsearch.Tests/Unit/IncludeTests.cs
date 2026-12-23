@@ -153,7 +153,9 @@ public class IncludeTests
 
         var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("@include:any", cancellationToken: TestContext.Current.CancellationToken).AsTask());
 
-        Assert.Contains("store offline", exception.Message);
+        Assert.Contains("could not be resolved", exception.Message);
+        Assert.DoesNotContain("store offline", exception.Message);
+        Assert.Equal("store offline", exception.InnerException?.Message);
     }
 
     [Fact]

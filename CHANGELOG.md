@@ -21,7 +21,8 @@ changes from Foundatio.Parsers.
 - Precisely defined semantics: precedence NOT > AND > OR; default operator **AND** (like Foundatio.Parsers);
   `+`/`-` follow Lucene; `NOT` excludes like `-` except as an alternative of an explicit OR (`a OR NOT b`).
 - `TO` is a keyword only inside ranges; `..` range delimiter; negative numbers in ranges and comparisons; unquoted
-  times in values (`time:10:30:00`) while `field1:2` still works; a spaced `+`, `-`, or `!` is literal text.
+  times in values and field groups (`time:10:30:00`, `time:(10:30 OR 11:15)`) while `field1:2` still works; a spaced
+  `+`, `-`, or `!` is literal text.
 - Modifiers keep their raw text (`BoostText`, `ProximityText`), so `^"America/Chicago"`, `~1d`, and `~5km` carry
   their meaning to providers, with typed `Boost`, `FuzzyDistance`, and `Slop` accessors.
 - Escapes are processed exactly once (`TermNode.Term` keeps them, `UnescapedTerm` removes them).
@@ -74,6 +75,10 @@ changes from Foundatio.Parsers.
   visitor has handled (`SetQuery`, `SetSort`, `SetAggregation`, `SetFilterExpression`, or `node.SetHandled()`).
 - New `AllowUnresolvedFields` (default true), `AllowUnresolvedIncludes` (default false), `AllowedMaxSortFields`,
   `MaxIncludeDepth`, `MaxIncludeExpansions`; `QueryOperations` names for query operations.
+- `MaxResolverLookups` (default 1,000) limits the lookups one expression may need from each asynchronous resolver, and
+  field rules are checked on names as written before any of them run.
+- Exceptions thrown by resolvers become validation errors with a generic message; the original is the
+  `InnerException` and `QueryValidationError.Exception`.
 - `QueryValidator.ValidateSort` and `ValidateAggregations`; the `Validate` methods no longer modify the options
   passed to them.
 
@@ -81,8 +86,9 @@ changes from Foundatio.Parsers.
 
 - Time-zone-correct evaluation: calendar units on the local wall clock, hours/minutes/seconds as durations, the
   offset in effect on each date, and correct handling of skipped and repeated daylight-saving times.
-- Elasticsearch rounding of dates with missing components for upper bounds; overflow is an error; culture-invariant
-  parsing; overloads that take an explicit `now` and time zone.
+- Elasticsearch rounding of dates with missing components for upper bounds, up to the last date .NET supports
+  (`9999-12-31` works as an open end); date math that overflows is an error; culture-invariant parsing; overloads that
+  take an explicit `now` and time zone.
 - `DateMathEvaluatorVisitor` reads the clock once per query and can be limited to date fields.
 
 ### Elasticsearch
@@ -91,7 +97,10 @@ changes from Foundatio.Parsers.
   prefix/wildcard/regexp/fuzzy by field type, typed values, keyword and sort sub-fields, default-field fan-out,
   and validation of values that don't fit the field type.
 - `ElasticMappingResolver` (ported): server and code mappings, merged across the indices behind an alias or
-  pattern, asynchronous loading with synchronous lock-free lookups, throttled refresh for unmapped fields.
+  pattern, asynchronous loading with synchronous lock-free lookups, throttled refresh for unmapped fields. A failed
+  refresh keeps the last good mapping; when nothing was ever loaded and there is no code mapping, builds throw instead
+  of treating every field as unmapped.
+- `match_only_text` and `search_as_you_type` fields are analyzed text (Foundatio.Parsers matched them exactly).
 - Nested queries with same-document correlation, explicit nested groups, nested sorts and aggregations, and
   `NestedFilterResolver`. A nested field whose filter wasn't looked up fails the build instead of being left unfiltered.
 - Geo distance and bounding box queries with an asynchronous `GeoLocationResolver`.
@@ -115,6 +124,7 @@ changes from Foundatio.Parsers.
 - Sorting: `query.OrderBy(sort, parser)`, `BuildSort<T>`, and `ValidateSort<T>`.
 - Queries are limited to fields discovered from the model (after property and navigation filters) and registered
   fields; anything else is a validation error, including paths through excluded navigations.
+- `RestrictedFields` also covers the same column reached through navigations (`salary` restricts `manager.salary`).
 - Values are parsed with the invariant culture for every supported type (numbers, enums, `bool`, `Guid`, `char`,
   `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, nullable variants); values that don't fit the
   field are validation errors naming the field and value instead of matching nothing.
@@ -133,7 +143,8 @@ changes from Foundatio.Parsers.
 - Field metadata is discovered lazily and cached per parser (not in a static cache shared by all parsers).
 - `AddLuceneQuery` no longer creates an EF Core internal service provider per parser.
 - Custom (dynamic/EAV) fields via `AdditionalFields` and `CustomFieldExpressionBuilder` with `BuildDefault`, and
-  per-node overrides with `node.SetFilterExpression`.
+  per-node overrides with `node.SetFilterExpression`. As default fields, custom fields a value doesn't fit are
+  skipped like model fields.
 
 ### Performance
 

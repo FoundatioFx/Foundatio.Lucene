@@ -75,4 +75,39 @@ public sealed class EntityFrameworkQueryVisitorContext : QueryVisitorContext
         field = _fields.Resolve(EntityType, name);
         return field is not null;
     }
+
+    /// <summary>
+    /// Applies the restricted fields to the columns the expression uses. A restricted name such as <c>salary</c> also
+    /// covers the same column reached through navigations (<c>manager.salary</c>), which has a different name.
+    /// </summary>
+    internal void ApplyColumnRestrictions()
+    {
+        if (ValidationOptions is not { RestrictedFields.Count: > 0 } options)
+            return;
+
+        var restrictedMembers = new HashSet<IPropertyBase>();
+        foreach (string name in options.RestrictedFields)
+        {
+            if (TryGetField(name, out var field) && field.Metadata is { } member)
+                restrictedMembers.Add(member);
+        }
+
+        if (restrictedMembers.Count == 0)
+            return;
+
+        var restricted = ValidationResult.ResolvedFields.Where(name => TryGetField(name, out var field) && IsRestricted(field, restrictedMembers)).ToList();
+        if (restricted.Count > 0)
+            ValidationResult.AddError($"{ValidationResult.QueryType} uses field(s) ({string.Join(", ", restricted)}) that are restricted from use.", code: QueryErrorCode.FieldRestricted);
+    }
+
+    private static bool IsRestricted(EntityFieldInfo field, HashSet<IPropertyBase> restrictedMembers)
+    {
+        for (var current = field; current is not null; current = current.Parent)
+        {
+            if (current.Metadata is { } member && restrictedMembers.Contains(member))
+                return true;
+        }
+
+        return false;
+    }
 }

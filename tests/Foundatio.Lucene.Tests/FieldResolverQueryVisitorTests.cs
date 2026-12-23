@@ -129,7 +129,9 @@ public class FieldResolverQueryVisitorTests
         var error = Assert.Single(context.ValidationResult.ValidationErrors);
         Assert.Equal(QueryErrorCode.UnresolvedField, error.Code);
         Assert.Contains("boom", error.Message);
-        Assert.Contains("kaboom", error.Message);
+        Assert.DoesNotContain("kaboom", error.Message);
+        Assert.Equal("kaboom", error.Exception?.Message);
+        Assert.DoesNotContain("kaboom", System.Text.Json.JsonSerializer.Serialize(error));
         Assert.Contains("boom", context.ValidationResult.UnresolvedFields);
     }
 

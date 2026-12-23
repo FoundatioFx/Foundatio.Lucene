@@ -45,9 +45,15 @@ When the mapping has not been loaded, a synchronous lookup loads it with the syn
 - A field that is missing from the loaded mapping triggers a reload, at most once per `UnmappedFieldRefreshInterval` (default 5 seconds). Fields created by dynamic templates only appear after a document using them is indexed, so this is how they are discovered. Dynamic templates are not simulated.
 - Synchronous lookups only reload through a synchronous loader and never wait for an asynchronous load.
 - Concurrent loads are coalesced; callers wait up to `MappingRefreshWaitTimeout` (default 30 seconds) to join a load someone else started.
-- A failed reload keeps the last good mapping and is retried after the interval.
+- A failed reload, including one after `RefreshMapping()`, keeps the last good mapping and is retried after the interval.
+- When the mapping can't be loaded and there is no earlier mapping and no code mapping, loading, lookups, and builds throw `InvalidOperationException` with the cause as `InnerException`. Otherwise every field would silently look unmapped. A code mapping is used instead when there is one.
+- An index that doesn't exist yet is not a failure: its fields are unmapped. A custom loader returns `null` for that, and throws when it can't read the mapping.
 - `RefreshMapping()` invalidates the mapping so the next load bypasses the throttle; `RefreshAsync()` also reloads it.
 - `ServerMappingRevisionResolver` lets reloads of an unchanged mapping revision reuse resolved fields.
+
+## Field types
+
+`text`, `match_only_text`, and `search_as_you_type` fields are analyzed, unless `index` is `false`: terms on them become full-text queries, and sorts and aggregations use a keyword sub-field. Other types, including `semantic_text`, are matched exactly.
 
 ## Merging rules
 
