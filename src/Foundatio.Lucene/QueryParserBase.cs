@@ -151,9 +151,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
 
         var document = ParseExpression(sort, context);
         var fields = SortExpression.FromDocument(document, result);
-        foreach (var field in fields)
-            field.Field = QueryValidator.ResolveField(field.OriginalField, context);
-
+        QueryValidator.ResolveSortFields(fields, context);
         ValidationVisitor.ApplyRestrictions(context);
         var options = context.ValidationOptions;
         if (options is { AllowedMaxSortFields: > 0 } && fields.Count > options.AllowedMaxSortFields)
@@ -173,14 +171,14 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         var parsed = LuceneQuery.Parse(sort, context.ParserOptions);
         if (parsed.IsSuccess)
         {
-            var includeDocuments = await ResolveIncludesAsync(parsed.Document, QueryType.Sort, context, cancellationToken).ConfigureAwait(false);
-            var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var document in includeDocuments.Prepend(parsed.Document))
-                foreach (var field in SortExpression.FromDocument(document, new QueryValidationResult()))
-                    fields.Add(field.OriginalField);
+            var document = await ExpandAsync(parsed.Document, QueryType.Sort, context, cancellationToken).ConfigureAwait(false);
+            var fields = SortExpression.FromDocument(document, new QueryValidationResult())
+                .Where(f => !QueryValidator.IsSpecialField(f))
+                .Select(f => f.OriginalField)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             await ResolveFieldsAsync(fields, context, cancellationToken).ConfigureAwait(false);
-            await OnResolveAsync(QueryType.Sort, parsed.Document, ResolveFields(fields, context), context, cancellationToken).ConfigureAwait(false);
+            await OnResolveAsync(QueryType.Sort, document, ResolveFields(fields, context), context, cancellationToken).ConfigureAwait(false);
         }
 
         context.IsResolved = true;
@@ -215,13 +213,13 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         var parsed = LuceneQuery.Parse(aggregations, context.ParserOptions);
         if (parsed.IsSuccess)
         {
-            var includeDocuments = await ResolveIncludesAsync(parsed.Document, QueryType.Aggregation, context, cancellationToken).ConfigureAwait(false);
+            var document = await ExpandAsync(parsed.Document, QueryType.Aggregation, context, cancellationToken).ConfigureAwait(false);
             var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var document in includeDocuments.Prepend(parsed.Document))
-                CollectAggregationFields(AggregationExpressionParser.FromDocument(document, new QueryValidationResult()), fields);
+            var sourceFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            CollectAggregationFields(AggregationExpressionParser.FromDocument(document, new QueryValidationResult()), context, fields, sourceFields);
 
-            await ResolveFieldsAsync(fields, context, cancellationToken).ConfigureAwait(false);
-            await OnResolveAsync(QueryType.Aggregation, parsed.Document, ResolveFields(fields, context), context, cancellationToken).ConfigureAwait(false);
+            await ResolveFieldsAsync(fields.Concat(sourceFields), context, cancellationToken).ConfigureAwait(false);
+            await OnResolveAsync(QueryType.Aggregation, document, ResolveFields(fields, context), context, cancellationToken).ConfigureAwait(false);
         }
 
         context.IsResolved = true;
@@ -244,18 +242,35 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
             result.AddError(error.Message, error.Position, error.Code);
 
         result.ThrowIfInvalid();
-        var visitor = context.QueryType == QueryType.Sort ? BaseConfiguration.SortVisitor : BaseConfiguration.AggregationVisitor;
-        return visitor.Accept(parsed.Document, context) as QueryDocument
+        return GetVisitor(context.QueryType).Accept(parsed.Document, context) as QueryDocument
             ?? throw new InvalidOperationException("A visitor replaced the expression document with a different node type.");
     }
 
-    private static void CollectAggregationFields(List<AggregationExpression> aggregations, HashSet<string> fields)
+    private ChainedQueryVisitor GetVisitor(QueryType type) => type switch
+    {
+        QueryType.Sort => BaseConfiguration.SortVisitor,
+        QueryType.Aggregation => BaseConfiguration.AggregationVisitor,
+        _ => BaseConfiguration.QueryVisitor
+    };
+
+    private static void CollectAggregationFields(List<AggregationExpression> aggregations, TContext context, HashSet<string> fields, HashSet<string> sourceFields)
     {
         foreach (var aggregation in aggregations)
         {
-            if (aggregation.OriginalField.Length > 0 && aggregation.OriginalField != "_")
+            if (!QueryValidator.IsSpecialField(aggregation))
                 fields.Add(aggregation.OriginalField);
-            CollectAggregationFields(aggregation.Aggregations, fields);
+
+            if (aggregation.Type == AggregationTypes.TopHits)
+            {
+                // The provider filters the returned source with these, so it needs their storage names.
+                var names = aggregation.GetModifiers("include").Concat(aggregation.GetModifiers("exclude")).Select(m => m.Value);
+                if (context.ValidationOptions is { } options)
+                    names = names.Concat(options.AllowedFields).Concat(options.RestrictedFields);
+
+                sourceFields.UnionWith(names.Where(f => f.Length > 0 && !QueryValidator.IsPattern(f)));
+            }
+
+            CollectAggregationFields(aggregation.Aggregations, context, fields, sourceFields);
         }
     }
 
@@ -282,7 +297,8 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
     }
 
     /// <summary>
-    /// Runs the asynchronous resolution phase for a query: fetches includes, resolves field names with the async
+    /// Runs the asynchronous resolution phase for a query: fetches includes, runs the visitors registered before
+    /// field resolution on a copy of the query to find the fields it will use, resolves those fields with the async
     /// field resolver, then calls <see cref="OnResolveAsync"/> with the resolved field names.
     /// </summary>
     protected async ValueTask ResolveQueryAsync(QueryDocument document, TContext context, CancellationToken cancellationToken)
@@ -290,16 +306,9 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         ArgumentNullException.ThrowIfNull(document);
         BeginExpression(context, QueryType.Query);
 
-        var includeDocuments = await ResolveIncludesAsync(document, QueryType.Query, context, cancellationToken).ConfigureAwait(false);
-        var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var root in includeDocuments.Prepend(document))
-        {
-            foreach (string field in root.GetReferencedFields())
-                fields.Add(field);
-        }
-
-        int includeExpansions = 0;
-        if (context.DefaultFields is { Length: > 0 } defaultFields && UsesDefaultFields(document, context, hasField: false, depth: 0, groupDepth: 0, ref includeExpansions))
+        document = await ExpandAsync(document, QueryType.Query, context, cancellationToken).ConfigureAwait(false);
+        var fields = document.GetReferencedFields();
+        if (context.DefaultFields is { Length: > 0 } defaultFields && UsesDefaultFields(document))
             fields.UnionWith(defaultFields);
 
         await ResolveFieldsAsync(fields, context, cancellationToken).ConfigureAwait(false);
@@ -312,8 +321,8 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
     /// fetched and field names are resolved. <see cref="IQueryVisitorContext.Includes"/> holds the fetched includes.
     /// </summary>
     /// <param name="type">The kind of expression being resolved.</param>
-    /// <param name="document">The parsed expression, before includes are expanded. Do not modify it.</param>
-    /// <param name="fields">The fields the expression and its includes reference, including used default fields, as written, mapped to their resolved names.</param>
+    /// <param name="document">The expression after includes are expanded and the visitors registered before field resolution have run. Do not modify it.</param>
+    /// <param name="fields">The fields the expression references, including used default fields, as written, mapped to their resolved names.</param>
     /// <param name="context">The context to store resolved data on.</param>
     /// <param name="cancellationToken">A token to cancel the lookups.</param>
     protected virtual ValueTask OnResolveAsync(QueryType type, QueryDocument document, IReadOnlyDictionary<string, string> fields, TContext context, CancellationToken cancellationToken)
@@ -337,23 +346,64 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
             throw new InvalidOperationException("The parser is configured with asynchronous resolvers. Use the Async build methods so they can run before the query is built.");
     }
 
-    private static async ValueTask<List<QueryDocument>> ResolveIncludesAsync(QueryDocument document, QueryType type, TContext context, CancellationToken cancellationToken)
+    /// <summary>
+    /// Fetches includes and runs the visitors registered before field resolution on a copy of the document, to find
+    /// out what the expression looks like when its fields are resolved. The pipeline runs these visitors again when
+    /// the expression is built, so their validation errors and context data from this run are discarded.
+    /// </summary>
+    private async ValueTask<QueryDocument> ExpandAsync(QueryDocument document, QueryType type, TContext context, CancellationToken cancellationToken)
     {
-        var documents = new List<QueryDocument>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        bool hasIncludes = await ResolveIncludesAsync(document, type, context, seen, cancellationToken).ConfigureAwait(false);
+
+        var visitors = GetVisitor(type).Visitors.TakeWhile(v => v is not (FieldResolverQueryVisitor or ValidationVisitor)).ToList();
+        if (!hasIncludes && visitors.TrueForAll(v => ReferenceEquals(v, IncludeVisitor.Instance)))
+            return document;
+
+        QueryNode expanded = document.CloneDocument();
+        var state = context.CreateTrialState();
+        for (int i = 0; i < visitors.Count; i++)
+        {
+            // Visitors that run before includes are expanded can add references.
+            if (i > 0 && visitors[i] is IncludeVisitor)
+                await ResolveIncludesAsync(expanded, type, context, seen, cancellationToken).ConfigureAwait(false);
+
+            var previous = context.SwapState(state);
+            try
+            {
+                expanded = visitors[i].Accept(expanded, context);
+            }
+            catch (Exception)
+            {
+                // Reported when the pipeline runs the visitor. It may need data that isn't resolved yet.
+            }
+            finally
+            {
+                state = context.SwapState(previous);
+            }
+        }
+
+        return expanded as QueryDocument ?? document;
+    }
+
+    /// <summary>
+    /// Fetches the includes a document references, and the includes those reference. Returns whether there are any.
+    /// </summary>
+    private static async ValueTask<bool> ResolveIncludesAsync(QueryNode document, QueryType type, TContext context, HashSet<string> seen, CancellationToken cancellationToken)
+    {
         var resolver = context.IncludeResolver;
         if (resolver is null && context.Includes is null)
-            return documents;
+            return false;
 
         var pending = new List<string>();
         CollectIncludeNames(document, type, context, pending);
         if (pending.Count == 0)
-            return documents;
+            return false;
 
         var options = context.ValidationOptions ?? QueryValidationOptions.Default;
         var includes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (name, text) in context.Includes ?? includes)
             includes[name] = text;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
 
         int fetched = 0;
         for (int depth = 0; depth < options.MaxIncludeDepth && pending.Count > 0; depth++)
@@ -389,14 +439,12 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
                 if (!parsed.IsSuccess)
                     continue;
 
-                documents.Add(parsed.Document);
                 CollectIncludeNames(parsed.Document, type, context, pending);
             }
         }
 
         context.Includes = includes;
-
-        return documents;
+        return true;
     }
 
     private static async Task<(string Name, string? Text, string? Error)> ResolveIncludeAsync(IncludeResolver resolver, string name, TContext context, CancellationToken cancellationToken)
@@ -446,42 +494,15 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         }
     }
 
-    private static bool UsesDefaultFields(QueryNode? node, TContext context, bool hasField, int depth, int groupDepth, ref int includeExpansions)
+    private static bool UsesDefaultFields(QueryNode? node) => node switch
     {
-        switch (node)
-        {
-            case QueryDocument document:
-                return UsesDefaultFields(document.Query, context, hasField, depth, groupDepth, ref includeExpansions);
-            case GroupNode group:
-                return groupDepth < context.ParserOptions.MaxDepth && UsesDefaultFields(group.Query, context, hasField, depth, groupDepth + 1, ref includeExpansions);
-            case NotNode not:
-                return UsesDefaultFields(not.Query, context, hasField, depth, groupDepth, ref includeExpansions);
-            case BooleanQueryNode boolean:
-                foreach (var clause in boolean.Clauses)
-                {
-                    if (UsesDefaultFields(clause.Query, context, hasField, depth, groupDepth, ref includeExpansions))
-                        return true;
-                }
-                return false;
-            case FieldQueryNode field when IncludeVisitor.IsInclude(field):
-                if (context.ShouldSkipInclude?.Invoke(field, context) == true
-                    || depth >= (context.ValidationOptions ?? QueryValidationOptions.Default).MaxIncludeDepth
-                    || IncludeVisitor.GetIncludeName(field) is not { } name
-                    || context.Includes?.TryGetValue(name, out string? text) != true
-                    || string.IsNullOrWhiteSpace(text)
-                    || ++includeExpansions > (context.ValidationOptions ?? QueryValidationOptions.Default).MaxIncludeExpansions)
-                    return false;
-
-                return LuceneQuery.Parse(text, context.ParserOptions) is { IsSuccess: true } parsed
-                    && UsesDefaultFields(parsed.Document, context, hasField, depth + 1, groupDepth + 1, ref includeExpansions);
-            case FieldQueryNode field:
-                return UsesDefaultFields(field.Query, context, hasField: true, depth, groupDepth, ref includeExpansions);
-            case TermNode or PhraseNode or RegexNode or RangeNode:
-                return !hasField;
-            default:
-                return false;
-        }
-    }
+        QueryDocument document => UsesDefaultFields(document.Query),
+        GroupNode group => UsesDefaultFields(group.Query),
+        NotNode not => UsesDefaultFields(not.Query),
+        BooleanQueryNode boolean => boolean.Clauses.Any(c => UsesDefaultFields(c.Query)),
+        TermNode or PhraseNode or RegexNode or RangeNode => true,
+        _ => false
+    };
 
     private static async ValueTask ResolveFieldsAsync(IEnumerable<string> fields, TContext context, CancellationToken cancellationToken)
     {
@@ -489,7 +510,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         if (resolver is null)
             return;
 
-        var names = fields.Where(f => f.Length > 0 && f[0] != '@').Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var names = fields.Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var results = await Task.WhenAll(names.Select(async name =>
         {
             try

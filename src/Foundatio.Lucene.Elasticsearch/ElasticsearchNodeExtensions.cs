@@ -2,6 +2,7 @@ using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.Aggregations;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 using Foundatio.Lucene.Ast;
+using Foundatio.Lucene.Extensions;
 
 namespace Foundatio.Lucene.Elasticsearch;
 
@@ -30,7 +31,7 @@ public static class ElasticsearchNodeExtensions
     /// Sets the query to use for a node. The builder uses it as-is (wrapping it in a nested query when the node's
     /// field is under a nested path).
     /// </summary>
-    public static void SetQuery(this QueryNode node, Query? query) => node.SetData(QueryKey, query);
+    public static void SetQuery(this QueryNode node, Query? query) => SetHandledData(node, QueryKey, query);
 
     /// <summary>
     /// Gets the custom query set for a node, or null.
@@ -41,7 +42,7 @@ public static class ElasticsearchNodeExtensions
     /// Sets the sort to use for a field in a sort expression (for example a geo distance or script sort). Any
     /// <c>field:value</c> node can carry one; the value is left to the visitor.
     /// </summary>
-    public static void SetSort(this QueryNode node, SortOptions? sort) => node.SetData(SortKey, sort);
+    public static void SetSort(this QueryNode node, SortOptions? sort) => SetHandledData(node, SortKey, sort);
 
     /// <summary>
     /// Gets the custom sort set for a node, or null.
@@ -53,10 +54,16 @@ public static class ElasticsearchNodeExtensions
     /// provider doesn't know. The aggregation is named <c>{type}_{field}</c>, wrapped in nested aggregations when the
     /// field is under a nested path, and receives the node's sub-aggregations.
     /// </summary>
-    public static void SetAggregation(this QueryNode node, Aggregation? aggregation) => node.SetData(AggregationKey, aggregation);
+    public static void SetAggregation(this QueryNode node, Aggregation? aggregation) => SetHandledData(node, AggregationKey, aggregation);
 
     /// <summary>
     /// Gets the custom aggregation set for a node, or null.
     /// </summary>
     public static Aggregation? GetAggregation(this QueryNode node) => node.GetData<Aggregation>(AggregationKey);
+
+    private static void SetHandledData(QueryNode node, string key, object? value)
+    {
+        node.SetData(key, value);
+        node.SetHandled(node.GetQuery() is not null || node.GetSort() is not null || node.GetAggregation() is not null);
+    }
 }

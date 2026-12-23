@@ -41,6 +41,59 @@ public sealed class SearchIntegrationTests(ElasticsearchFixture fixture)
         Assert.All(categories, bucket => Assert.Single(bucket.Aggregations!.GetTopHits("tophits")!.Hits.Hits));
     }
 
+    [Theory]
+    [InlineData("", "price,resellers.name", "tophits:_~5", "category,created,id,location,resellers,tags,title", "price")]
+    [InlineData("title,cat,resellers", "resellers.price", "tophits:_~5", "category,resellers,title", "name")]
+    [InlineData("", "resellers.price", "tophits:(_~5 @include:resellers)", "resellers", "name")]
+    public async Task BuildAggregations_WithTopHitsAndFieldRules_ReturnsOnlyPermittedSourceFields(string allowed, string restricted, string expression, string expectedFields, string expectedResellerFields)
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        foreach (string field in allowed.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            options.AllowedFields.Add(field);
+        foreach (string field in restricted.Split(','))
+            options.RestrictedFields.Add(field);
+        var parser = CreateParser(c => c.ValidationOptions = options);
+
+        // Act
+        var aggregations = parser.BuildAggregations(expression);
+        var response = await fixture.SearchAsync<object>(SearchData.Index, null, s => s.Size(0).Aggregations(aggregations), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(response.IsValidResponse, response.DebugInformation);
+        var sources = response.Aggregations!.GetTopHits("tophits")!.Hits.Hits.Select(h => (System.Text.Json.JsonElement)h.Source!).ToList();
+        Assert.Equal(5, sources.Count);
+        Assert.Equal(expectedFields.Split(','), sources.SelectMany(s => s.EnumerateObject()).Select(p => p.Name).Distinct().Order());
+        var resellers = sources.SelectMany(s => s.GetProperty("resellers").EnumerateArray()).SelectMany(r => r.EnumerateObject());
+        Assert.Equal(expectedResellerFields, Assert.Single(resellers.Select(p => p.Name).Distinct()));
+    }
+
+    [Theory]
+    [InlineData("", "resellers.price")]
+    [InlineData("resellers.name", "")]
+    [InlineData("resellers", "resellers.price")]
+    public async Task BuildAggregations_WithNestedTopHitsAndFieldRules_ReturnsOnlyPermittedSourceFields(string allowed, string restricted)
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        if (allowed.Length > 0)
+            options.AllowedFields.Add(allowed);
+        if (restricted.Length > 0)
+            options.RestrictedFields.Add(restricted);
+        var parser = CreateParser(c => c.ValidationOptions = options);
+
+        // Act
+        var aggregations = parser.BuildAggregations("terms:(resellers.name tophits:_~5)");
+        var response = await fixture.SearchAsync<object>(SearchData.Index, null, s => s.Size(0).Aggregations(aggregations), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(response.IsValidResponse, response.DebugInformation);
+        var buckets = response.Aggregations!.GetNested("nested_resellers")!.Aggregations!.GetStringTerms("terms_resellers.name")!.Buckets;
+        var sources = buckets.SelectMany(b => b.Aggregations!.GetTopHits("tophits")!.Hits.Hits).Select(h => (System.Text.Json.JsonElement)h.Source!).ToList();
+        Assert.NotEmpty(sources);
+        Assert.Equal(["name"], sources.SelectMany(s => s.EnumerateObject()).Select(p => p.Name).Distinct());
+    }
+
     [Fact]
     public async Task BuildAggregations_WithDateHistogramTimeZoneOffsetAndBounds_IsAccepted()
     {

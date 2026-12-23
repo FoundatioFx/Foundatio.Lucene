@@ -89,11 +89,12 @@ The `Async` methods run a resolution phase before building:
 
 1. Parse the query.
 2. Fetch the includes it references (and the includes those reference), in parallel per level.
-3. Resolve every field the query and its includes use.
-4. Run provider lookups (Elasticsearch mappings, runtime fields, geo locations, nested filters).
-5. Run the synchronous pipeline and build.
+3. Run the visitors registered before field resolution on a copy of the query, to find the fields it will use.
+4. Resolve those fields.
+5. Run provider lookups (Elasticsearch mappings, runtime fields, geo locations, nested filters).
+6. Run the synchronous pipeline (visitors included) and build.
 
-Resolvers receive the context, so per-request data is available to them, and their exceptions become validation errors. Parsing and building never do I/O, and the synchronous methods throw `InvalidOperationException` when a resolver is configured, so nothing blocks.
+Resolvers receive the context, so per-request data is available to them, and their exceptions become validation errors. Parsing and building never do I/O, and the synchronous methods throw `InvalidOperationException` when a resolver is configured, so nothing blocks. Step 3 means these visitors run twice; see [Async lookups](./custom-visitors#async-lookups).
 
 ## Custom visitors
 

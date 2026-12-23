@@ -7,7 +7,7 @@ Visitors walk a parsed query tree to analyze or transform it. The parsers run a 
 Every provider (Elasticsearch, Entity Framework) processes a query in the same order:
 
 1. **Parse** the text into a `QueryDocument`.
-2. **Resolve** asynchronous dependencies (only in the `Async` methods): include text, field names, and provider data such as index mappings.
+2. **Resolve** asynchronous dependencies (only in the `Async` methods): include text, field names, and provider data such as index mappings. The visitors registered before field resolution run once here on a copy of the query, to find the fields it will use.
 3. **Run the visitor pipeline**, in priority order:
 
    | Priority | Visitor | Purpose |
@@ -37,7 +37,7 @@ var parser = new ElasticsearchQueryParser(c =>
 | Visitor | What it does |
 |---|---|
 | `IncludeVisitor` | Replaces `@include:name` with the parsed text of the include, wrapped in a group so it keeps its meaning. Nested includes are expanded; recursion, depth (`MaxIncludeDepth`), and total expansions (`MaxIncludeExpansions`) are bounded. |
-| `FieldResolverQueryVisitor` | Replaces field names using the context's `FieldResolver` and then `FieldMap`. The name as written is kept on the node (`node.GetOriginalField()`). Fields starting with `@` are left alone. |
+| `FieldResolverQueryVisitor` | Replaces field names using the context's `FieldResolver` and then `FieldMap`. The name as written is kept on the node (`node.GetOriginalField()`). `@include` references and `@` fields that a visitor has handled are left alone. |
 | `ValidationVisitor` | Collects referenced fields, operations, and nesting depth into `context.ValidationResult` and applies `QueryValidationOptions`. |
 | `DateMathEvaluatorVisitor` | Replaces date math (`now-1d/d`) with absolute dates, for data stores that don't evaluate date math themselves. |
 | `InvertQueryVisitor` | Inverts a query while keeping scope fields (such as a tenant id) intact. |

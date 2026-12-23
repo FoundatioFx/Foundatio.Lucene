@@ -4,6 +4,7 @@ using Elastic.Clients.Elasticsearch.Aggregations;
 using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 using Foundatio.Lucene.Ast;
+using Foundatio.Lucene.Extensions;
 using Foundatio.Lucene.Visitors;
 
 namespace Foundatio.Lucene.Elasticsearch;
@@ -496,8 +497,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     private static async ValueTask ResolveGeoLocationsAsync(QueryDocument document, ElasticsearchQueryVisitorContext context, CancellationToken cancellationToken)
     {
         var texts = new HashSet<string>(StringComparer.Ordinal);
-        int includeExpansions = 0;
-        CollectGeoTerms(document, field: null, context, texts, includeDepth: 0, groupDepth: 0, ref includeExpansions);
+        CollectGeoTerms(document, field: null, context, texts);
 
         foreach (string text in texts)
         {
@@ -513,38 +513,28 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
         }
     }
 
-    private static void CollectGeoTerms(QueryNode? node, string? field, ElasticsearchQueryVisitorContext context, HashSet<string> texts, int includeDepth, int groupDepth, ref int includeExpansions)
+    private static void CollectGeoTerms(QueryNode? node, string? field, ElasticsearchQueryVisitorContext context, HashSet<string> texts)
     {
         switch (node)
         {
             case QueryDocument document:
-                CollectGeoTerms(document.Query, field, context, texts, includeDepth, groupDepth, ref includeExpansions);
+                CollectGeoTerms(document.Query, field, context, texts);
                 break;
             case GroupNode group:
-                if (groupDepth < context.ParserOptions.MaxDepth)
-                    CollectGeoTerms(group.Query, field, context, texts, includeDepth, groupDepth + 1, ref includeExpansions);
+                CollectGeoTerms(group.Query, field, context, texts);
                 break;
             case NotNode not:
-                CollectGeoTerms(not.Query, field, context, texts, includeDepth, groupDepth, ref includeExpansions);
+                CollectGeoTerms(not.Query, field, context, texts);
                 break;
             case BooleanQueryNode boolean:
                 foreach (var clause in boolean.Clauses)
-                    CollectGeoTerms(clause.Query, field, context, texts, includeDepth, groupDepth, ref includeExpansions);
+                    CollectGeoTerms(clause.Query, field, context, texts);
                 break;
-            case FieldQueryNode include when IncludeVisitor.IsInclude(include):
-                var options = context.ValidationOptions ?? new QueryValidationOptions();
-                if (context.ShouldSkipInclude?.Invoke(include, context) != true
-                    && includeDepth < options.MaxIncludeDepth
-                    && IncludeVisitor.GetIncludeName(include) is { } name
-                    && context.Includes?.TryGetValue(name, out string? text) == true
-                    && !string.IsNullOrWhiteSpace(text)
-                    && ++includeExpansions <= options.MaxIncludeExpansions
-                    && LuceneQuery.Parse(text, context.ParserOptions) is { IsSuccess: true } parsed)
-                    CollectGeoTerms(parsed.Document, field, context, texts, includeDepth + 1, groupDepth + 1, ref includeExpansions);
+            case FieldQueryNode special when IncludeVisitor.IsInclude(special) || special.IsHandled():
                 break;
             case FieldQueryNode fieldNode:
                 FieldResolverQueryVisitor.TryResolveField(fieldNode.Field, context, out string resolved);
-                CollectGeoTerms(fieldNode.Query, resolved, context, texts, includeDepth, groupDepth, ref includeExpansions);
+                CollectGeoTerms(fieldNode.Query, resolved, context, texts);
                 break;
             case TermNode term when field is not null && IsGeoField(field, context):
                 texts.Add(term.UnescapedTerm);
@@ -595,7 +585,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
             if (resolver.GetMapping(resolved) is { Found: true } mapping)
             {
                 // Field rules also apply to the target of an alias field.
-                if (mapping.Property is FieldAliasProperty && resolver.GetMapping(resolved, followAlias: true) is { Found: true } target)
+                if (context.IsTrackingFields && mapping.Property is FieldAliasProperty && resolver.GetMapping(resolved, followAlias: true) is { Found: true } target)
                     ctx.ValidationResult.ResolvedFields.Add(target.FullPath);
 
                 return mapping.FullPath;
@@ -604,7 +594,9 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
             if (context.GetRuntimeField(resolved) is { } runtimeField)
                 return runtimeField.Name;
 
-            ctx.ValidationResult.UnresolvedFields.Add(field);
+            if (context.IsTrackingFields)
+                ctx.ValidationResult.UnresolvedFields.Add(field);
+
             return resolved;
         };
     }

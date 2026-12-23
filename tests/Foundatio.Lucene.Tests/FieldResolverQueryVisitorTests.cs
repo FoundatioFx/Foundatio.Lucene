@@ -134,10 +134,11 @@ public class FieldResolverQueryVisitorTests
     }
 
     [Fact]
-    public void Run_SpecialFields_AreNotResolved()
+    public void Run_IncludesAndHandledFields_AreNotResolved()
     {
         // Arrange
         var document = LuceneQuery.Parse("@include:saved @custom:x").Document;
+        ((BooleanQueryNode)document.Query!).Clauses[1].Query!.SetHandled();
         var calls = new List<string>();
 
         // Act
@@ -150,6 +151,16 @@ public class FieldResolverQueryVisitorTests
         // Assert
         Assert.Empty(calls);
         Assert.Equal("(bool +@include:saved +@custom:x)", document.ToDebugString());
+    }
+
+    [Fact]
+    public void Run_UnhandledAtField_IsResolved()
+    {
+        var document = LuceneQuery.Parse("@timestamp:x _exists_:@timestamp").Document;
+
+        FieldResolverQueryVisitor.Run(document, new FieldMap { { "@timestamp", "created" } });
+
+        Assert.Equal("(bool +created:x +(exists created))", document.ToDebugString());
     }
 
     [Fact]

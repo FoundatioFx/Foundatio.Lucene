@@ -552,19 +552,112 @@ public class QueryParserBaseTests
         // Arrange
         var parser = new TestQueryParser(new TestQueryParserConfiguration
         {
-            FieldResolver = (field, context) => $"{context.GetValue<string>("tenant")}.{field}"
+            FieldResolver = (field, context) => $"{context.GetValue<string>("tenant")}.{field}",
+            ShouldSkipInclude = (_, _) => true
         });
         var context = parser.CreateContext();
         context.SetValue("tenant", "t1");
 
         // Act
-        var result = await parser.ProcessAsync("a:1 _exists_:b @custom:x", context, TestContext.Current.CancellationToken);
+        var result = await parser.ProcessAsync("a:1 _exists_:b @include:skipped", context, TestContext.Current.CancellationToken);
 
         // Assert
         var (type, fields) = Assert.Single(parser.Resolutions);
         Assert.Equal(QueryType.Query, type);
         Assert.Equal(["t1.a", "t1.b"], fields.Order());
         Assert.Equal(["t1.a", "t1.b"], result.GetReferencedFields().Order());
+    }
+
+    [Fact]
+    public async Task AsyncMethods_VisitorsBeforeFieldResolution_HaveTheirFieldsResolved()
+    {
+        // Arrange
+        var requested = new ConcurrentQueue<string>();
+        var configuration = new TestQueryParserConfiguration
+        {
+            AsyncFieldResolver = (field, _, _) =>
+            {
+                requested.Enqueue(field);
+                return ValueTask.FromResult<string?>($"async.{field}");
+            }
+        };
+        configuration.AddQueryVisitor(new PrefixFieldVisitor("new_"));
+        configuration.AddSortVisitor(new PrefixFieldVisitor("new_"));
+        configuration.AddAggregationVisitor(new ReplaceFieldVisitor("popular", "terms:new_c"));
+        var parser = new TestQueryParser(configuration);
+        var token = TestContext.Current.CancellationToken;
+
+        // Act
+        var query = await parser.ProcessAsync("a:1", parser.CreateContext(), token);
+        var sort = await parser.SortAsync("b:desc", parser.CreateContext(), token);
+        var aggregations = await parser.AggregationsAsync("popular:x", parser.CreateContext(), token);
+
+        // Assert
+        Assert.Equal("async.new_a:1", query.ToDebugString());
+        Assert.Equal("async.new_b", Assert.Single(sort).Field);
+        Assert.Equal("async.new_c", Assert.Single(aggregations).Field);
+        Assert.Equal(["new_a", "new_b", "new_c"], requested);
+    }
+
+    [Fact]
+    public async Task ProcessQueryAsync_VisitorAddsInclude_FetchesItAndResolvesItsFields()
+    {
+        // Arrange
+        var fetched = new ConcurrentQueue<string>();
+        var configuration = new TestQueryParserConfiguration
+        {
+            IncludeResolver = (name, _, _) =>
+            {
+                fetched.Enqueue(name);
+                return ValueTask.FromResult<string?>(name == "outer" ? "@include:inner b:1" : "c:1");
+            },
+            AsyncFieldResolver = (field, _, _) => ValueTask.FromResult<string?>($"async.{field}")
+        };
+        configuration.AddVisitorBefore<IncludeVisitor>(new ReplaceFieldVisitor("mine", "@include:outer"));
+        var parser = new TestQueryParser(configuration);
+
+        // Act
+        var result = await parser.ProcessAsync("mine:x @include:inner", parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal("(bool +(group (bool +(group async.c:1) +async.b:1)) +(group async.c:1))", result.ToDebugString());
+        Assert.Equal(["inner", "outer"], fetched);
+    }
+
+    [Fact]
+    public async Task ProcessQueryAsync_VisitorStateFromResolution_IsDiscarded()
+    {
+        // Arrange
+        var configuration = new TestQueryParserConfiguration();
+        var visitor = new CountingVisitor();
+        configuration.AddVisitor(visitor);
+        var parser = new TestQueryParser(configuration);
+        var context = parser.CreateContext();
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync("a:1", context, TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Equal(2, visitor.Runs);
+        Assert.Equal(1, context.GetValue<int>("count"));
+        Assert.Single(context.ValidationResult.ValidationErrors);
+        Assert.Contains("Counted", exception.Message);
+    }
+
+    [Fact]
+    public async Task ProcessQueryAsync_CallerDocument_IsNotModifiedByResolution()
+    {
+        // Arrange
+        var configuration = new TestQueryParserConfiguration { Includes = new Dictionary<string, string> { ["saved"] = "b:1" } };
+        configuration.AddVisitor(new PrefixFieldVisitor("new_"));
+        var parser = new TestQueryParser(configuration);
+        var document = LuceneQuery.Parse("a:1 @include:saved").Document;
+
+        // Act
+        await parser.ResolveAsync(document, parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal("(bool +a:1 +@include:saved)", document.ToDebugString());
     }
 
     [Fact]
@@ -948,6 +1041,8 @@ public class QueryParserBaseTests
             return ProcessQuery(document, context, clone: false);
         }
 
+        public ValueTask ResolveAsync(QueryDocument document, QueryVisitorContext context, CancellationToken cancellationToken) => ResolveQueryAsync(document, context, cancellationToken);
+
         public QueryValidationResult Validate(string query, QueryVisitorContext context) => ValidateQuery(query, context);
 
         public ValueTask<QueryValidationResult> ValidateAsync(string query, QueryVisitorContext context, CancellationToken cancellationToken) => ValidateQueryAsync(query, context, cancellationToken);
@@ -981,6 +1076,25 @@ public class QueryParserBaseTests
         protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
         {
             Fields.Add(node.Field);
+            return base.Visit(node, context);
+        }
+    }
+
+    private sealed class ReplaceFieldVisitor(string field, string query) : QueryVisitor
+    {
+        protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context) =>
+            node.Field == field ? LuceneQuery.Parse(query).Document.Query! : base.Visit(node, context);
+    }
+
+    private sealed class CountingVisitor : QueryVisitor
+    {
+        public int Runs { get; private set; }
+
+        protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
+        {
+            Runs++;
+            context.SetValue("count", context.GetValue<int>("count") + 1);
+            context.ValidationResult.AddError("Counted");
             return base.Visit(node, context);
         }
     }

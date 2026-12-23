@@ -17,6 +17,7 @@ const Foundatio.Lucene.AggregationTypes.Terms = "terms" -> string!
 const Foundatio.Lucene.AggregationTypes.TopHits = "tophits" -> string!
 const Foundatio.Lucene.Ast.TermNode.DefaultFuzzyDistance = -1 -> int
 const Foundatio.Lucene.Ast.TermNode.DefaultFuzzyDistanceValue = 2 -> int
+const Foundatio.Lucene.Extensions.QueryNodeExtensions.HandledKey = "@Handled" -> string!
 const Foundatio.Lucene.Extensions.QueryNodeExtensions.OriginalFieldKey = "@OriginalField" -> string!
 const Foundatio.Lucene.QueryOperations.Exists = "exists" -> string!
 const Foundatio.Lucene.QueryOperations.Fuzzy = "fuzzy" -> string!
@@ -753,6 +754,8 @@ static Foundatio.Lucene.DateMath.TryParse(string! expression, System.TimeZoneInf
 static Foundatio.Lucene.Extensions.QueryDebugExtensions.ToDebugString(this Foundatio.Lucene.Ast.QueryNode? node) -> string!
 static Foundatio.Lucene.Extensions.QueryNodeExtensions.GetOriginalField<T>(this T! node) -> string!
 static Foundatio.Lucene.Extensions.QueryNodeExtensions.GetReferencedFields(this Foundatio.Lucene.Ast.QueryNode! node, bool includeSpecialFields = false) -> System.Collections.Generic.ISet<string!>!
+static Foundatio.Lucene.Extensions.QueryNodeExtensions.IsHandled(this Foundatio.Lucene.Ast.QueryNode! node) -> bool
+static Foundatio.Lucene.Extensions.QueryNodeExtensions.SetHandled(this Foundatio.Lucene.Ast.QueryNode! node, bool isHandled = true) -> void
 static Foundatio.Lucene.Extensions.QueryNodeExtensions.SetOriginalField<T>(this T! node, string! originalField) -> void
 static Foundatio.Lucene.Extensions.QueryNodeExtensions.Walk(this Foundatio.Lucene.Ast.QueryNode! node, System.Action<Foundatio.Lucene.Ast.QueryNode!>! action) -> void
 static Foundatio.Lucene.Extensions.StringExtensions.Escape(this string? input) -> string?

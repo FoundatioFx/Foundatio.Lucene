@@ -313,6 +313,27 @@ public class OptionsAndPipelineTests : IDisposable
         Assert.Equal(["Alice Brown", "Bob Wilson"], _db.Employees.Where("-@team:apollo", parser).Names());
     }
 
+    [Fact]
+    public void BuildFilter_WithFieldRules_ExemptsOnlyHandledAtFields()
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.AllowedFields.Add("name");
+        var parser = new EntityFrameworkQueryParser(c =>
+        {
+            c.ValidationOptions = options;
+            c.AddVisitor(new TeamVisitor());
+        });
+
+        // Act
+        var names = _db.Employees.Where("@team:apollo name:Jane*", parser).Names();
+        var exception = Assert.Throws<QueryValidationException>(() => _db.Employees.Where("@other:x", parser));
+
+        // Assert
+        Assert.Equal(["Jane Smith"], names);
+        Assert.Equal(QueryErrorCode.FieldNotAllowed, exception.Result.ValidationErrors[0].Code);
+    }
+
     private sealed class TeamVisitor : QueryVisitor
     {
         protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)

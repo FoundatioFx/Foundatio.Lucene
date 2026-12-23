@@ -632,6 +632,47 @@ public class AggregationBuilderTests
         Assert.Empty(parser.BuildAggregations("   "));
     }
 
+    [Theory]
+    [InlineData("", "obj.name", "tophits:_~1", "'excludes':'obj.name'")]
+    [InlineData("", "who", "tophits:_~1", "'excludes':['who','keyword']")]
+    [InlineData("", "ALIAS", "tophits:_~1", "'excludes':['ALIAS','keyword']")]
+    [InlineData("", "obj.name", "tophits:(_~1 @include:obj @exclude:text)", "'excludes':['text','obj.name'],'includes':'obj'")]
+    [InlineData("TEXT,who", "", "tophits:_~1", "'includes':['text','keyword']")]
+    [InlineData("obj,who", "obj.desc", "tophits:_~1", "'excludes':'obj.desc','includes':['obj','keyword']")]
+    [InlineData("obj,who", "", "tophits:(_~1 @include:who)", "'includes':'keyword'")]
+    [InlineData("obj,who", "", "tophits:(_~1 @include:obj.name @exclude:*x)", "'excludes':'*x','includes':'obj.name'")]
+    public async Task BuildAggregations_WithTopHitsAndFieldRules_FiltersSource(string allowed, string restricted, string expression, string source)
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        foreach (string field in allowed.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            options.AllowedFields.Add(field);
+        foreach (string field in restricted.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            options.RestrictedFields.Add(field);
+        var parser = TestMapping.CreateParser(c =>
+        {
+            c.ValidationOptions = options;
+            c.FieldMap = new FieldMap { { "who", "keyword" } };
+        });
+        var asyncParser = TestMapping.CreateParser(c =>
+        {
+            c.ValidationOptions = options;
+            c.AsyncFieldResolver = (field, _, _) => ValueTask.FromResult(field == "who" ? "keyword" : null);
+        });
+        var context = parser.CreateContext();
+
+        // Act
+        var result = parser.BuildAggregations(expression, context);
+        var asyncResult = await asyncParser.BuildAggregationsAsync(expression, cancellationToken: TestContext.Current.CancellationToken);
+
+        // Assert
+        string expected = $"{{'tophits':{{'top_hits':{{'size':1,'_source':{{{source}}}}}}}}}";
+        ElasticAssert.Json(expected, result);
+        ElasticAssert.Json(expected, asyncResult);
+        Assert.DoesNotContain(context.ValidationResult.ReferencedFields, options.RestrictedFields.Contains);
+        Assert.DoesNotContain("keyword", expression.Contains("who") ? [] : context.ValidationResult.ResolvedFields);
+    }
+
     [Fact]
     public void BuildAggregations_WithTwoTopHits_KeepsLastTopHits()
     {

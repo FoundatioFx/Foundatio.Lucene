@@ -47,6 +47,33 @@ public class QueryNodeExtensionsTests
     }
 
     [Fact]
+    public void GetReferencedFields_HandledAtField_IsOmitted()
+    {
+        var document = LuceneQuery.Parse("@include:saved @custom:x @timestamp:y").Document;
+        document.Walk(node =>
+        {
+            if (node is FieldQueryNode { Field: "@custom" })
+                node.SetHandled();
+        });
+
+        Assert.Equal(["@timestamp"], document.GetReferencedFields());
+    }
+
+    [Fact]
+    public void SetHandled_False_ClearsMark()
+    {
+        var node = new TermNode();
+
+        node.SetHandled();
+        bool handled = node.Clone().IsHandled();
+        node.SetHandled(false);
+
+        Assert.True(handled);
+        Assert.False(node.IsHandled());
+        Assert.False(node.HasData);
+    }
+
+    [Fact]
     public void GetReferencedFields_SubNode_ReturnsOnlyItsFields()
     {
         var document = LuceneQuery.Parse("a:1 AND (b:2 OR c:3)").Document;

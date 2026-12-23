@@ -1,3 +1,5 @@
+using Foundatio.Lucene.Ast;
+using Foundatio.Lucene.Extensions;
 using Foundatio.Lucene.Visitors;
 
 namespace Foundatio.Lucene.Tests;
@@ -36,9 +38,12 @@ public class ValidationTests
     }
 
     [Fact]
-    public void Run_SpecialFields_AreNotRecorded()
+    public void Run_IncludesAndHandledFields_AreNotRecorded()
     {
-        var result = ValidationVisitor.Run(LuceneQuery.Parse("@custom:value a:1").Document);
+        var document = LuceneQuery.Parse("@custom:value @include:saved a:1").Document;
+        ((BooleanQueryNode)document.Query!).Clauses[0].Query!.SetHandled();
+
+        var result = ValidationVisitor.Run(document);
 
         Assert.Equal(["a"], result.ReferencedFields);
         Assert.Equal(["a"], result.Operations[QueryOperations.Term]);
@@ -176,7 +181,14 @@ public class ValidationTests
     [InlineData("other:1", false)]
     [InlineData("_missing_:other", false)]
     [InlineData("name:x OR (other:1)", false)]
-    [InlineData("hello", true)]
+    [InlineData("hello", false)]
+    [InlineData("name:x \"hello world\"", false)]
+    [InlineData("name:x /hel+o/ [1 TO 5]", false)]
+    [InlineData("name:(hello)", true)]
+    [InlineData("*:*", true)]
+    [InlineData("@timestamp:x", false)]
+    [InlineData("_exists_:@timestamp", false)]
+    [InlineData("@:x", false)]
     public void Run_AllowedFields_AllowsListedFieldsAndSubFields(string query, bool valid)
     {
         // Arrange
@@ -224,7 +236,7 @@ public class ValidationTests
     [InlineData("secretive:1")]
     [InlineData("my.secret:1")]
     [InlineData("secre:1")]
-    [InlineData("secret")]
+    [InlineData("title:secret")]
     public void Run_RestrictedFields_AllowsOtherFields(string query)
     {
         var options = new QueryValidationOptions();
@@ -233,6 +245,88 @@ public class ValidationTests
         var result = ValidationVisitor.Run(LuceneQuery.Parse(query).Document, options);
 
         Assert.True(result.IsValid, result.Message);
+    }
+
+    [Fact]
+    public void Run_TermsWithoutFieldAndRestrictedFields_RequireDefaultFields()
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.RestrictedFields.Add("secret");
+        var document = LuceneQuery.Parse("hello world").Document;
+
+        // Act
+        var none = ValidationVisitor.Run(document, options);
+        var blank = ValidationVisitor.Run(document, options, new QueryVisitorContext { DefaultFields = [""] });
+        var allowed = ValidationVisitor.Run(document, options, new QueryVisitorContext { DefaultFields = ["title"] });
+        var restricted = ValidationVisitor.Run(document, options, new QueryVisitorContext { DefaultFields = ["secret.raw"] });
+        var noRules = ValidationVisitor.Run(document);
+
+        // Assert
+        var error = Assert.Single(none.ValidationErrors);
+        Assert.Equal(QueryErrorCode.FieldNotAllowed, error.Code);
+        Assert.Contains("terms without a field", error.Message);
+        Assert.Single(blank.ValidationErrors);
+        Assert.True(allowed.IsValid, allowed.Message);
+        Assert.Equal(QueryErrorCode.FieldRestricted, Assert.Single(restricted.ValidationErrors).Code);
+        Assert.True(noRules.IsValid, noRules.Message);
+    }
+
+    [Fact]
+    public void Run_HandledTermsWithoutField_AreAllowedWithFieldRules()
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.RestrictedFields.Add("secret");
+        var document = LuceneQuery.Parse("(a b) c").Document;
+        var clauses = ((BooleanQueryNode)document.Query!).Clauses;
+
+        // Act
+        clauses[0].Query!.SetHandled();
+        var partlyHandled = ValidationVisitor.Run(document, options);
+        clauses[1].Query!.SetHandled();
+        var handled = ValidationVisitor.Run(document, options);
+
+        // Assert
+        Assert.False(partlyHandled.IsValid);
+        Assert.True(handled.IsValid, handled.Message);
+    }
+
+    [Fact]
+    public void Run_HandledDocument_StillAppliesRestrictions()
+    {
+        var options = new QueryValidationOptions();
+        options.RestrictedFields.Add("secret");
+        var document = LuceneQuery.Parse("secret:1").Document;
+        document.SetHandled();
+
+        Assert.False(ValidationVisitor.Run(document, options).IsValid);
+    }
+
+    [Theory]
+    [InlineData("tophits:_", true)]
+    [InlineData("tophits:(_ @include:title)", true)]
+    [InlineData("tophits:(_ @include:title.raw @exclude:secret)", true)]
+    [InlineData("tophits:(_ @include:secret)", false)]
+    [InlineData("tophits:(_ @include:hidden)", false)]
+    [InlineData("terms:(title tophits:(_ @include:secret.key))", false)]
+    [InlineData("tophits:(_ @include:sec*)", false)]
+    [InlineData("tophits:(_ @include:other)", false)]
+    [InlineData("terms:(title @include:secret)", true)]
+    public void ValidateAggregations_TopHitsSourceFields_FollowFieldRules(string aggregations, bool valid)
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.AllowedFields.Add("title");
+        options.AllowedFields.Add("hidden");
+        options.RestrictedFields.Add("secret");
+        var context = new QueryVisitorContext { FieldMap = new FieldMap { { "hidden", "secret" } } };
+
+        // Act
+        var result = QueryValidator.ValidateAggregations(aggregations, options, context);
+
+        // Assert
+        Assert.Equal(valid, result.IsValid);
     }
 
     [Theory]

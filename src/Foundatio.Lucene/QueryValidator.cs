@@ -1,4 +1,5 @@
 using Foundatio.Lucene.Ast;
+using Foundatio.Lucene.Extensions;
 using Foundatio.Lucene.Visitors;
 
 namespace Foundatio.Lucene;
@@ -64,8 +65,7 @@ public static class QueryValidator
         {
             var document = (QueryDocument)IncludeVisitor.Instance.Accept(parsed.Document, context);
             var fields = SortExpression.FromDocument(document, result);
-            foreach (var field in fields)
-                ResolveField(field.OriginalField, context);
+            ResolveSortFields(fields, context);
 
             if (context.ValidationOptions is { AllowedMaxSortFields: > 0 } sortOptions && fields.Count > sortOptions.AllowedMaxSortFields)
                 result.AddError($"Sort has {fields.Count} fields which exceeds the allowed maximum of {sortOptions.AllowedMaxSortFields}.");
@@ -98,6 +98,27 @@ public static class QueryValidator
     }
 
     /// <summary>
+    /// Resolves the fields of a sort expression, recording them in the validation result.
+    /// </summary>
+    internal static void ResolveSortFields(List<SortField> fields, IQueryVisitorContext context)
+    {
+        foreach (var field in fields)
+        {
+            if (!IsSpecialField(field))
+                field.Field = ResolveField(field.OriginalField, context);
+        }
+    }
+
+    /// <summary>
+    /// Whether the field is a shortcut such as <c>@popular</c> that a visitor has handled, rather than a data field.
+    /// </summary>
+    internal static bool IsSpecialField(SortField field) => field.OriginalField[0] == '@' && field.GetData<bool>(QueryNodeExtensions.HandledKey);
+
+    /// <inheritdoc cref="IsSpecialField(SortField)"/>
+    internal static bool IsSpecialField(AggregationExpression aggregation) =>
+        aggregation.OriginalField is "" or "_" || aggregation.OriginalField[0] == '@' && aggregation.GetData<bool>(QueryNodeExtensions.HandledKey);
+
+    /// <summary>
     /// Resolves the fields of aggregations and their sub-aggregations, recording the fields, operations, and nesting
     /// depth they use in the validation result.
     /// </summary>
@@ -106,8 +127,11 @@ public static class QueryValidator
         foreach (var aggregation in aggregations)
         {
             context.ValidationResult.AddOperation(aggregation.Type, aggregation.OriginalField);
-            if (aggregation.OriginalField is { Length: > 0 } and not "_")
+            if (!IsSpecialField(aggregation))
                 aggregation.Field = ResolveField(aggregation.OriginalField, context);
+
+            if (aggregation.Type == AggregationTypes.TopHits)
+                RecordSourceFields(aggregation, context);
 
             if (!aggregation.IsGroup)
                 continue;
@@ -117,6 +141,22 @@ public static class QueryValidator
             context.ValidationResult.CurrentNodeDepth--;
         }
     }
+
+    /// <summary>
+    /// Records the source fields that top hits return, so field rules apply to them.
+    /// </summary>
+    private static void RecordSourceFields(AggregationExpression topHits, IQueryVisitorContext context)
+    {
+        foreach (var modifier in topHits.GetModifiers("include"))
+        {
+            if (IsPattern(modifier.Value))
+                context.ValidationResult.ReferencedFields.Add(modifier.Value);
+            else if (modifier.Value.Length > 0)
+                ResolveField(modifier.Value, context);
+        }
+    }
+
+    internal static bool IsPattern(string field) => field.AsSpan().IndexOfAny('*', '?') >= 0;
 
     /// <summary>
     /// Resolves a field of a sort or aggregation expression, recording it in the validation result.

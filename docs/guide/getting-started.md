@@ -116,7 +116,11 @@ var validation = new QueryValidationOptions { AllowLeadingWildcards = false };
 validation.AllowedFields.Add("title");
 validation.AllowedFields.Add("status");
 
-var parser = new ElasticsearchQueryParser(c => c.ValidationOptions = validation);
+var parser = new ElasticsearchQueryParser(c =>
+{
+    c.ValidationOptions = validation;
+    c.DefaultFields = ["title"]; // what terms without a field search
+});
 
 var result = parser.TryBuildQuery("secret:x");
 // result.IsSuccess == false

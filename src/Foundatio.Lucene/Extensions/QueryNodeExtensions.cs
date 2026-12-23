@@ -1,4 +1,5 @@
 using Foundatio.Lucene.Ast;
+using Foundatio.Lucene.Visitors;
 
 namespace Foundatio.Lucene.Extensions;
 
@@ -11,6 +12,41 @@ public static class QueryNodeExtensions
     /// The <see cref="QueryNode.Data"/> key holding the field name as written before alias resolution.
     /// </summary>
     public const string OriginalFieldKey = "@OriginalField";
+
+    /// <summary>
+    /// The <see cref="QueryNode.Data"/> key marking a node that a visitor has handled (see <see cref="SetHandled"/>).
+    /// </summary>
+    public const string HandledKey = "@Handled";
+
+    /// <summary>
+    /// Marks a node as handled by a visitor, so the provider doesn't translate its field and value itself. When its
+    /// field starts with <c>@</c>, the field is then not resolved, validated, or checked against field rules. The
+    /// provider methods that replace a node's translation, such as <c>SetQuery</c>, do this for you.
+    /// </summary>
+    public static void SetHandled(this QueryNode node, bool isHandled = true)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        node.SetData(HandledKey, isHandled ? true : null);
+    }
+
+    /// <summary>
+    /// Whether a visitor has handled the node (see <see cref="SetHandled"/>).
+    /// </summary>
+    public static bool IsHandled(this QueryNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return node.GetData<bool>(HandledKey);
+    }
+
+    /// <summary>
+    /// Whether the node's field isn't a data field: an <c>@include</c> reference, or a field starting with <c>@</c>
+    /// that a visitor has handled.
+    /// </summary>
+    internal static bool IsSpecialField(QueryNode node, string field)
+    {
+        return field.Length > 0 && field[0] == '@'
+            && (node.IsHandled() || node is FieldQueryNode fieldNode && IncludeVisitor.IsInclude(fieldNode));
+    }
 
     /// <summary>
     /// Gets the field name as written in the query, before alias resolution. Falls back to the current field.
@@ -32,7 +68,7 @@ public static class QueryNodeExtensions
     /// Gets the names of all fields referenced by the node and its descendants.
     /// </summary>
     /// <param name="node">The node to inspect.</param>
-    /// <param name="includeSpecialFields">Whether to include fields that start with <c>@</c> (such as <c>@include</c>).</param>
+    /// <param name="includeSpecialFields">Whether to include <c>@include</c> references and fields starting with <c>@</c> that a visitor has handled (see <see cref="SetHandled"/>).</param>
     public static ISet<string> GetReferencedFields(this QueryNode node, bool includeSpecialFields = false)
     {
         var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -58,18 +94,18 @@ public static class QueryNodeExtensions
                     GatherReferencedFields(clause.Query, fields, includeSpecialFields);
                 break;
             case FieldQueryNode field:
-                AddField(fields, field.Field, includeSpecialFields);
+                AddField(fields, field, field.Field, includeSpecialFields);
                 GatherReferencedFields(field.Query, fields, includeSpecialFields);
                 break;
             case IFieldNode fieldNode:
-                AddField(fields, fieldNode.Field, includeSpecialFields);
+                AddField(fields, node, fieldNode.Field, includeSpecialFields);
                 break;
         }
     }
 
-    private static void AddField(HashSet<string> fields, string field, bool includeSpecialFields)
+    private static void AddField(HashSet<string> fields, QueryNode node, string field, bool includeSpecialFields)
     {
-        if (field.Length > 0 && (includeSpecialFields || field[0] != '@'))
+        if (field.Length > 0 && (includeSpecialFields || !IsSpecialField(node, field)))
             fields.Add(field);
     }
 

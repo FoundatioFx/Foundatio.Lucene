@@ -90,7 +90,7 @@ public class ShortcutVisitor : QueryVisitor
 }
 ```
 
-Register it before field resolution (the default priority 0) so the fields it introduces are resolved and validated like any others.
+Register it before field resolution (the default priority 0) so the fields it introduces are resolved and validated like any others, and so the `Async` methods look up what those fields need (see [Async lookups](#async-lookups)).
 
 ## Adding validation rules
 
@@ -132,7 +132,9 @@ public class TagVisitor : QueryVisitor
 }
 ```
 
-Fields starting with `@` are never resolved or validated as data fields, which makes them a good choice for shortcuts like this.
+Fields starting with `@` are a good choice for shortcuts like this. Once a visitor handles one (`SetQuery`, `SetSort`, `SetAggregation`, or Entity Framework's `SetFilterExpression`), its name is not resolved, validated, or checked against [field rules](./security#restrict-fields). An `@` field that no visitor handles, such as `@timestamp`, is an ordinary data field.
+
+A visitor that translates a node in another way can mark it with `node.SetHandled()`. Handle nodes before field resolution, and only call `SetHandled` when your visitor decides what is queried: the field rules don't apply to it.
 
 ### Custom sorts and aggregations
 
@@ -180,6 +182,12 @@ public class RareTermsVisitor : QueryVisitor
 ```
 
 ## Async lookups
+
+The `Async` build methods look up field names, mappings, and nested filters before building. To know which fields a query uses, they first run the visitors registered before field resolution on a copy of the query, and then run the whole pipeline. So in `Async` builds these visitors run twice:
+
+- Keep them free of side effects. Errors and context values from the first run are discarded.
+- In the first run nothing is looked up yet, so a visitor shouldn't depend on resolved data, such as an Elasticsearch mapping, to decide which fields it adds.
+- A visitor that adds nested fields after field resolution fails the build when a `NestedFilterResolver` is configured, because the filter for those fields was never looked up.
 
 Visitors can't await. When a transformation needs data from a database or service:
 

@@ -11,6 +11,10 @@ namespace Foundatio.Lucene.Visitors;
 public class ValidationVisitor : QueryVisitor
 {
     private const string FieldStackKey = "@ValidationFieldStack";
+    private const string HandledDepthKey = "@ValidationHandledDepth";
+
+    // Compared by reference, so a field written as "@" is still recorded.
+    private static readonly string SpecialField = new('@', 1);
 
     /// <summary>
     /// A shared instance. The visitor is stateless.
@@ -20,11 +24,25 @@ public class ValidationVisitor : QueryVisitor
     /// <inheritdoc/>
     public override QueryNode Accept(QueryNode node, IQueryVisitorContext context)
     {
-        var result = base.Accept(node, context);
+        var result = node.IsHandled() ? AcceptHandled(node, context) : base.Accept(node, context);
         if (node is QueryDocument)
             ApplyRestrictions(context);
 
         return result;
+    }
+
+    private QueryNode AcceptHandled(QueryNode node, IQueryVisitorContext context)
+    {
+        int depth = context.GetValue<int>(HandledDepthKey);
+        context.SetValue(HandledDepthKey, depth + 1);
+        try
+        {
+            return base.Accept(node, context);
+        }
+        finally
+        {
+            context.SetValue(HandledDepthKey, depth);
+        }
     }
 
     /// <inheritdoc/>
@@ -48,7 +66,7 @@ public class ValidationVisitor : QueryVisitor
         RecordField(node, context);
 
         var fields = GetFieldStack(context);
-        fields.Push(node.Field);
+        fields.Push(QueryNodeExtensions.IsSpecialField(node, node.Field) ? SpecialField : node.Field);
         try
         {
             return base.Visit(node, context);
@@ -124,7 +142,7 @@ public class ValidationVisitor : QueryVisitor
     private static void RecordField<T>(T node, IQueryVisitorContext context) where T : QueryNode, IFieldNode
     {
         string field = node.Field;
-        if (field.Length == 0 || field[0] == '@')
+        if (field.Length == 0 || QueryNodeExtensions.IsSpecialField(node, field))
             return;
 
         var result = context.ValidationResult;
@@ -136,7 +154,7 @@ public class ValidationVisitor : QueryVisitor
     {
         var fields = context.GetValue<Stack<string>>(FieldStackKey);
         string? field = fields is { Count: > 0 } ? fields.Peek() : null;
-        if (field is { Length: > 0 } && field[0] == '@')
+        if (ReferenceEquals(field, SpecialField))
             return;
 
         if (field is null && operation != QueryOperations.MatchAll)
@@ -147,10 +165,14 @@ public class ValidationVisitor : QueryVisitor
 
     private static void RecordDefaultFields(IQueryVisitorContext context)
     {
-        if (context.DefaultFields is not { Length: > 0 } defaultFields)
-            return;
-
         var result = context.ValidationResult;
+        if (context.DefaultFields is not { } defaultFields || defaultFields.All(string.IsNullOrEmpty))
+        {
+            // A visitor that handled the term (or a group around it) decides what is searched.
+            result.HasUnscopedTerms |= context.GetValue<int>(HandledDepthKey) == 0;
+            return;
+        }
+
         foreach (string defaultField in defaultFields)
         {
             if (string.IsNullOrEmpty(defaultField) || !result.ReferencedFields.Add(defaultField))
@@ -195,6 +217,9 @@ public class ValidationVisitor : QueryVisitor
             var wildcardFields = result.ReferencedFields.Where(f => f.AsSpan().IndexOfAny('*', '?') >= 0).ToList();
             if (wildcardFields.Count > 0)
                 result.AddError($"{result.QueryType} uses wildcard field name(s) ({string.Join(", ", wildcardFields)}) which are not allowed when field restrictions are configured.", code: QueryErrorCode.FieldNotAllowed);
+
+            if (result.HasUnscopedTerms)
+                result.AddError($"{result.QueryType} has terms without a field, which are not allowed when field restrictions are configured without default fields.", code: QueryErrorCode.FieldNotAllowed);
         }
 
         if (options.RestrictedFields.Count > 0)

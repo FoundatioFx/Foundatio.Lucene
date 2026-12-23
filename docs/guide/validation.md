@@ -14,7 +14,11 @@ validation.AllowedFields.Add("title");
 validation.AllowedFields.Add("status");
 validation.RestrictedOperations.Add(QueryOperations.Regex);
 
-var parser = new ElasticsearchQueryParser(c => c.ValidationOptions = validation);
+var parser = new ElasticsearchQueryParser(c =>
+{
+    c.ValidationOptions = validation;
+    c.DefaultFields = ["title"]; // what terms without a field search
+});
 
 parser.BuildQuery("title:hello");   // OK
 parser.BuildQuery("secret:x");      // throws QueryValidationException
@@ -38,7 +42,7 @@ Rules can also be set per request with `options.ValidationOptions`. Configure an
 | `MaxIncludeExpansions` | 100 | Maximum number of include expansions in one query. |
 | `ShouldThrow` | `false` | Whether the `Validate` methods throw instead of returning an invalid result (building always throws). |
 
-When `AllowedFields` or `RestrictedFields` is configured, wildcard field names (`sec*:x`) are rejected, and terms without a field are checked against the default fields they search.
+When `AllowedFields` or `RestrictedFields` is configured, wildcard field names (`sec*:x`) are rejected, and terms without a field are checked against the default fields they search. Without default fields such terms are rejected too. The rules also filter the source that `tophits` aggregations return; see [Security](./security#restrict-fields).
 
 ## Validating without building
 

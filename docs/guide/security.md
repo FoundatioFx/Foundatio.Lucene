@@ -24,7 +24,11 @@ validation.AllowedFields.Add("status");
 validation.AllowedFields.Add("data");       // also allows data.*, e.g. data.browser
 validation.RestrictedFields.Add("internal"); // also restricts internal.*, e.g. internal.keyword
 
-var parser = new ElasticsearchQueryParser(c => c.ValidationOptions = validation);
+var parser = new ElasticsearchQueryParser(c =>
+{
+    c.ValidationOptions = validation;
+    c.DefaultFields = ["title"]; // what terms without a field search
+});
 ```
 
 The rules are enforced every time a query, sort, or aggregation is built, not only when you call a `Validate` method:
@@ -33,7 +37,9 @@ The rules are enforced every time a query, sort, or aggregation is built, not on
 - `RestrictedFields` is checked against both the name as written and the resolved name, including sub-fields, so a restricted field can't be reached through an alias, an include, or a sub-field such as `.keyword`.
 - Includes are expanded before validation, so a saved query can't smuggle in a restricted field.
 - When either list is configured, wildcard field names (`secr*:x`, `_exists_:secr*`) are rejected because they can't be checked.
-- Terms without a field are validated against the default fields they search.
+- Terms without a field are validated against the default fields they search. When there are no default fields, they are rejected, because Elasticsearch would search every field.
+- `tophits` aggregations return document source, so the rules filter it: restricted fields are excluded, and with an allowlist only allowed fields are returned. `@include` paths are validated like any other field. Source filters are case-sensitive, so without a mapping write the rules in the case your documents use.
+- Fields starting with `@` follow the rules too. Only `@include` references and `@` fields that one of your [visitors handles](./custom-visitors#custom-elasticsearch-queries) are exempt.
 
 With Entity Framework, only properties discovered from the model (after your property and navigation filters) and fields you register explicitly are queryable. Any other property path is an unresolved field, so users can't reach columns you didn't intend to expose.
 

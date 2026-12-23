@@ -174,6 +174,27 @@ public class QueryVisitorContext : IQueryVisitorContext
     /// <inheritdoc/>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 
+    /// <summary>
+    /// Creates a copy of the visitor state (<see cref="Data"/> and an empty <see cref="ValidationResult"/>) for a
+    /// trial run of visitors that must not affect the real one.
+    /// </summary>
+    internal VisitorState CreateTrialState()
+    {
+        return new VisitorState(_data is null ? null : new Dictionary<string, object?>(_data, StringComparer.Ordinal), new QueryValidationResult { QueryType = QueryType });
+    }
+
+    /// <summary>
+    /// Replaces the visitor state, returning the previous one.
+    /// </summary>
+    internal VisitorState SwapState(VisitorState state)
+    {
+        var previous = new VisitorState(_data, _validationResult);
+        (_data, _validationResult) = (state.Data, state.Result);
+        return previous;
+    }
+
+    internal readonly record struct VisitorState(Dictionary<string, object?>? Data, QueryValidationResult? Result);
+
     /// <inheritdoc/>
     public T? GetValue<T>(string key)
     {

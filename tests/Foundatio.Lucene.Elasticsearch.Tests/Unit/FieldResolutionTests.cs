@@ -3,6 +3,7 @@ using Elastic.Clients.Elasticsearch.Mapping;
 using Foundatio.Lucene.Ast;
 using Foundatio.Lucene.Elasticsearch.Tests.Utility;
 using Foundatio.Lucene.Extensions;
+using Foundatio.Lucene.Visitors;
 
 namespace Foundatio.Lucene.Elasticsearch.Tests.Unit;
 
@@ -549,6 +550,104 @@ public class FieldResolutionTests
         // Assert
         Assert.Equal("keyword", Assert.Single(requested));
         ElasticAssert.Json("{'term':{'keyword':{'value':'hello'}}}", result);
+    }
+
+    [Fact]
+    public async Task AsyncBuilds_WithVisitorsAddingNestedFields_ApplyNestedFilters()
+    {
+        // Arrange
+        var parser = TestMapping.CreateScoringParser(c =>
+        {
+            c.Includes = new Dictionary<string, string> { ["saved"] = "seller:x" };
+            c.NestedFilterResolver = (field, _, _) => ValueTask.FromResult<Elastic.Clients.Elasticsearch.QueryDsl.Query?>(new Elastic.Clients.Elasticsearch.QueryDsl.TermQuery("children.num", 7));
+            c.AddQueryVisitor(new ReplaceFieldVisitor("seller", "children.name:x"));
+            c.AddSortVisitor(new ReplaceFieldVisitor("seller", "children.name:desc"));
+            c.AddAggregationVisitor(new ReplaceFieldVisitor("sellers", "terms:children.name"));
+        });
+        var token = TestContext.Current.CancellationToken;
+
+        // Act
+        var query = await parser.BuildQueryAsync("seller:x", cancellationToken: token);
+        var included = await parser.BuildQueryAsync("@include:saved", cancellationToken: token);
+        var sort = await parser.BuildSortAsync("seller:x", cancellationToken: token);
+        var aggregations = await parser.BuildAggregationsAsync("sellers:x", cancellationToken: token);
+
+        // Assert
+        const string filter = "\"filter\":{\"term\":{\"children.num\":{\"value\":7}}}";
+        Assert.Contains(filter, ElasticAssert.Serialize(query));
+        Assert.Contains(filter, ElasticAssert.Serialize(included));
+        Assert.Contains(filter, ElasticAssert.Serialize(sort));
+        Assert.Contains(filter, ElasticAssert.Serialize(aggregations));
+    }
+
+    [Theory]
+    [InlineData("CHILDREN.name:x")]
+    [InlineData("nestedAlias:x")]
+    [InlineData("mapped:x")]
+    [InlineData("hello")]
+    [InlineData("hello \"two words\" /re/ [a TO b]")]
+    [InlineData("_exists_:children")]
+    [InlineData("_exists_:children.name")]
+    [InlineData("_missing_:children.grand.name")]
+    [InlineData("children:(children.name:a children.grand.name:b)")]
+    [InlineData("children.grand:(children.grand.name:a)")]
+    [InlineData("children.name:(a OR b*) -resellers.price:>5")]
+    [InlineData("children.grand.name:[a TO b] OR NOT children.num:1")]
+    public async Task BuildQueryAsync_WithNestedFilterResolver_ResolvesFilterForEveryNestedField(string query)
+    {
+        // Arrange
+        var mapping = TestMapping.Create();
+        mapping.Properties!.Add("nestedAlias", new FieldAliasProperty { Path = "children.name" });
+        var parser = new ElasticsearchQueryParser(c =>
+        {
+            c.UseMappings(mapping);
+            c.DefaultFields = ["text", "children.text", "children.grand.name"];
+            c.FieldMap = new FieldMap { { "mapped", "Children.Name" } };
+            c.NestedFilterResolver = (_, _, _) => ValueTask.FromResult<Elastic.Clients.Elasticsearch.QueryDsl.Query?>(new Elastic.Clients.Elasticsearch.QueryDsl.TermQuery("tenant", "t1"));
+        });
+
+        // Act
+        var result = await parser.BuildQueryAsync(query, cancellationToken: TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Contains("\"tenant\":{\"value\":\"t1\"}", ElasticAssert.Serialize(result));
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithNestedFieldAddedAfterFieldResolution_FailsInsteadOfDroppingFilter()
+    {
+        // Arrange
+        var parser = TestMapping.CreateScoringParser(c =>
+        {
+            c.NestedFilterResolver = (_, _, _) => ValueTask.FromResult<Elastic.Clients.Elasticsearch.QueryDsl.Query?>(new Elastic.Clients.Elasticsearch.QueryDsl.TermQuery("children.num", 7));
+            c.AddQueryVisitor(new ReplaceFieldVisitor("seller", "children.name:x"), priority: 20);
+        });
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.BuildQueryAsync("seller:x", cancellationToken: TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Contains("nested filter for field (children.name) was not resolved", exception.Message);
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithVisitorAddingGeoField_ResolvesItsLocation()
+    {
+        var parser = TestMapping.CreateScoringParser(c =>
+        {
+            c.GeoLocationResolver = (text, _, _) => ValueTask.FromResult<string?>(text == "London" ? "51.5,-0.12" : null);
+            c.AddQueryVisitor(new ReplaceFieldVisitor("near", "geo:London~5km"));
+        });
+
+        var result = await parser.BuildQueryAsync("near:x", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains("51.5,-0.12", ElasticAssert.Serialize(result));
+    }
+
+    private sealed class ReplaceFieldVisitor(string field, string query) : QueryVisitor
+    {
+        protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context) =>
+            node.Field == field ? LuceneQuery.Parse(query).Document.Query! : base.Visit(node, context);
     }
 
     [Theory]

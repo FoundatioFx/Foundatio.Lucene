@@ -7,7 +7,8 @@ namespace Foundatio.Lucene.Visitors;
 /// Replaces field names with the names returned by the context's <see cref="IQueryVisitorContext.FieldResolver"/>
 /// and <see cref="IQueryVisitorContext.FieldMap"/>, recording the original name on each node
 /// (see <see cref="QueryNodeExtensions.GetOriginalField{T}"/>). Fields that cannot be resolved are added to
-/// <see cref="QueryValidationResult.UnresolvedFields"/>. Fields starting with <c>@</c> are left alone.
+/// <see cref="QueryValidationResult.UnresolvedFields"/>. <c>@include</c> references and
+/// <c>@</c> fields that a visitor has handled (see <see cref="QueryNodeExtensions.SetHandled"/>) are left alone.
 /// </summary>
 public class FieldResolverQueryVisitor : QueryVisitor
 {
@@ -40,7 +41,7 @@ public class FieldResolverQueryVisitor : QueryVisitor
     private static void Resolve<T>(T node, IQueryVisitorContext context) where T : QueryNode, IFieldNode
     {
         string field = node.Field;
-        if (field.Length == 0 || field[0] == '@' || node.Data.ContainsKey(QueryNodeExtensions.OriginalFieldKey))
+        if (field.Length == 0 || QueryNodeExtensions.IsSpecialField(node, field) || node.Data.ContainsKey(QueryNodeExtensions.OriginalFieldKey))
             return;
 
         if (!TryResolveField(field, context, out string resolved))

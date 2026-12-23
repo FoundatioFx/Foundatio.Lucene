@@ -17,7 +17,8 @@ public class QueryValidationOptions
 
     /// <summary>
     /// Field names (as written in queries, before alias resolution) that may be used. Empty allows all fields.
-    /// A name also allows its sub-fields, so <c>data</c> allows <c>data.age</c>.
+    /// A name also allows its sub-fields, so <c>data</c> allows <c>data.age</c>. When this or
+    /// <see cref="RestrictedFields"/> is set, terms without a field are rejected unless there are default fields.
     /// </summary>
     public ICollection<string> AllowedFields { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -175,6 +176,11 @@ public class QueryValidationResult
     /// The operations used, each with the set of fields it was used on.
     /// </summary>
     public IDictionary<string, ISet<string>> Operations => _operations ??= new Dictionary<string, ISet<string>>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether terms have no field and there are no default fields, so the provider decides which fields they search.
+    /// </summary>
+    internal bool HasUnscopedTerms { get; set; }
 
     internal bool HasUnresolvedFields => _unresolvedFields is { Count: > 0 };
 

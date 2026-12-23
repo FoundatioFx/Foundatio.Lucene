@@ -51,6 +51,8 @@ changes from Foundatio.Parsers.
 - Asynchronous dependencies — `IncludeResolver`, `AsyncFieldResolver`, and provider lookups — run in one explicit
   resolution phase in the `Async` methods; parsing and building are synchronous and the synchronous methods refuse
   to run with unresolved asynchronous dependencies.
+- The resolution phase runs the visitors registered before field resolution on a copy of the query first, so fields
+  they add get their mappings and nested filters. These visitors run twice in `Async` builds.
 - Caller documents and options are never modified.
 - Sort expressions (`SortExpression`, `SortField`) and aggregation expressions (`AggregationExpressionParser`,
   `AggregationExpression`) with the Foundatio.Parsers syntax.
@@ -66,7 +68,10 @@ changes from Foundatio.Parsers.
 - Validation is enforced on every build.
 - `AllowedFields` covers sub-fields; `RestrictedFields` is checked against written and resolved names and
   sub-fields; wildcard field names are rejected when field rules are configured; default fields are validated for
-  bare terms.
+  bare terms, which are rejected when there are no default fields.
+- Field rules filter the source that `tophits` aggregations return, and apply to `@include` paths.
+- Fields starting with `@` are resolved and validated like any other, except `@include` references and fields a
+  visitor has handled (`SetQuery`, `SetSort`, `SetAggregation`, `SetFilterExpression`, or `node.SetHandled()`).
 - New `AllowUnresolvedFields` (default true), `AllowUnresolvedIncludes` (default false), `AllowedMaxSortFields`,
   `MaxIncludeDepth`, `MaxIncludeExpansions`; `QueryOperations` names for query operations.
 - `QueryValidator.ValidateSort` and `ValidateAggregations`; the `Validate` methods no longer modify the options
@@ -88,7 +93,7 @@ changes from Foundatio.Parsers.
 - `ElasticMappingResolver` (ported): server and code mappings, merged across the indices behind an alias or
   pattern, asynchronous loading with synchronous lock-free lookups, throttled refresh for unmapped fields.
 - Nested queries with same-document correlation, explicit nested groups, nested sorts and aggregations, and
-  `NestedFilterResolver`.
+  `NestedFilterResolver`. A nested field whose filter wasn't looked up fails the build instead of being left unfiltered.
 - Geo distance and bounding box queries with an asynchronous `GeoLocationResolver`.
 - Date ranges with default and per-range time zones.
 - Runtime fields via `RuntimeFieldResolver`, which can be turned off per request with `EnableRuntimeFieldResolver`.

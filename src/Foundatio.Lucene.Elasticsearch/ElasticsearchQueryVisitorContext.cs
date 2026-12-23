@@ -107,12 +107,47 @@ public class ElasticsearchQueryVisitorContext : QueryVisitorContext
         };
     }
 
+    /// <summary>
+    /// Whether field lookups are recorded in the validation result.
+    /// </summary>
+    internal bool IsTrackingFields { get; private set; } = true;
+
+    /// <summary>
+    /// Resolves a field name the expression doesn't use itself, such as one from the field rules.
+    /// </summary>
+    internal string ResolveWithoutTracking(string field)
+    {
+        IsTrackingFields = false;
+        try
+        {
+            FieldResolverQueryVisitor.TryResolveField(field, this, out string resolved);
+            return resolved;
+        }
+        finally
+        {
+            IsTrackingFields = true;
+        }
+    }
+
     internal void SetGeoLocation(string text, string location) => (_geoLocations ??= new(StringComparer.Ordinal))[text] = location;
 
     internal string? GetGeoLocation(string text) => _geoLocations is not null && _geoLocations.TryGetValue(text, out string? location) ? location : null;
 
     internal void SetNestedFilter(string path, string field, Query? filter) => (_nestedFilters ??= [])[(path, field)] = filter;
 
-    internal Query? GetNestedFilter(string path, string field) =>
-        _nestedFilters is not null && _nestedFilters.TryGetValue((path, field), out var filter) ? filter : null;
+    /// <summary>
+    /// Gets the filter for a nested field, or null when it has none. A field the resolution phase didn't look up is an
+    /// error, because a query that silently leaves out its filter can return documents the filter protects.
+    /// </summary>
+    internal Query? GetNestedFilter(string path, string field)
+    {
+        if (NestedFilterResolver is null)
+            return null;
+
+        if (_nestedFilters is not null && _nestedFilters.TryGetValue((path, field), out var filter))
+            return filter;
+
+        ValidationResult.AddError($"The nested filter for field ({field}) was not resolved. Visitors that add nested fields must run before field resolution.");
+        return null;
+    }
 }

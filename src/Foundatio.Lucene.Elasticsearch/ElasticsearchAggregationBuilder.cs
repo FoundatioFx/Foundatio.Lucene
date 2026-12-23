@@ -406,8 +406,20 @@ internal static class ElasticsearchAggregationBuilder
         private Aggregation CreateTopHits(AggregationExpression expression)
         {
             var topHits = new TopHitsAggregation { Size = ReadInt(expression, expression.ProximityText, "size", minimum: 1) };
-            var includes = expression.GetModifiers("include").Select(m => m.Value).ToList();
-            var excludes = expression.GetModifiers("exclude").Select(m => m.Value).ToList();
+            var rules = context.ValidationOptions;
+            var includes = GetSourceFields(expression, "include");
+            var excludes = GetSourceFields(expression, "exclude");
+
+            // Without a source filter, hits return the whole document whatever the field rules say.
+            if (includes.Count == 0 && rules is { AllowedFields.Count: > 0 })
+                includes.UnionWith(rules.AllowedFields.Select(ResolveSourceField));
+
+            foreach (string restricted in rules?.RestrictedFields ?? [])
+            {
+                excludes.Add(restricted);
+                excludes.Add(ResolveSourceField(restricted));
+            }
+
             if (includes.Count > 0 || excludes.Count > 0)
             {
                 var source = new SourceFilter();
@@ -420,6 +432,23 @@ internal static class ElasticsearchAggregationBuilder
             }
 
             return topHits;
+        }
+
+        private HashSet<string> GetSourceFields(AggregationExpression expression, string modifier)
+        {
+            return expression.GetModifiers(modifier).Select(m => ResolveSourceField(m.Value)).ToHashSet(StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// Gets the name a field has in the document source, which knows nothing about field aliases.
+        /// </summary>
+        private string ResolveSourceField(string field)
+        {
+            if (field.AsSpan().IndexOfAny('*', '?') >= 0)
+                return field;
+
+            string resolved = context.ResolveWithoutTracking(field);
+            return context.MappingResolver?.GetMapping(resolved, followAlias: true) is { Found: true } mapping ? mapping.FullPath : resolved;
         }
 
         private static Aggregation WithMeta(Aggregation aggregation, string? fieldType, string? timeZone = null)

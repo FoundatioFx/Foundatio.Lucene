@@ -86,7 +86,7 @@ Each aggregation is named `{type}_{field}` using the field as written (before al
 | `date` | interval | time zone | `@missing:date`, `@offset:6h` (`-@offset:6h` or `@offset:"-6h"` for negative), sub-aggregations |
 | `geogrid` | precision 1–12 (default 1) | | sub-aggregations |
 | `terms` | size (at least 1) | minimum document count | `@include:value`, `@include:/regex/`, `@exclude:...`, `@missing:value`, `@min:count`, sub-aggregations |
-| `tophits` | size (at least 1) | | `@include:field`, `@exclude:field` (source filtering) |
+| `tophits` | size (at least 1) | | `@include:field`, `@exclude:field` (source filtering; [field rules](./security#restrict-fields) apply) |
 
 Unknown types and invalid modifier values are validation errors.
 

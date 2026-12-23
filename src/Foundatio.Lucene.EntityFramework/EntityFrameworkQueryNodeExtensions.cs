@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Foundatio.Lucene.Ast;
+using Foundatio.Lucene.Extensions;
 
 namespace Foundatio.Lucene.EntityFramework;
 
@@ -23,6 +24,7 @@ public static class EntityFrameworkQueryNodeExtensions
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(filter);
         node.SetData(FilterExpressionKey, filter);
+        node.SetHandled();
     }
 
     /// <summary>

@@ -3,6 +3,7 @@ using Elastic.Clients.Elasticsearch.Aggregations;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 using Foundatio.Lucene.Ast;
 using Foundatio.Lucene.Elasticsearch.Tests.Utility;
+using Foundatio.Lucene.Extensions;
 using Foundatio.Lucene.Visitors;
 
 namespace Foundatio.Lucene.Elasticsearch.Tests.Unit;
@@ -196,6 +197,66 @@ public class CustomVisitorTests
         Assert.Contains("Unknown aggregation type 'rare'", exception.Message);
     }
 
+    [Fact]
+    public void Build_WithHandledAtFields_IgnoresFieldRules()
+    {
+        // Arrange
+        var options = new QueryValidationOptions { AllowUnresolvedFields = false };
+        options.AllowedFields.Add("keyword");
+        var parser = CreateParser(c =>
+        {
+            c.ValidationOptions = options;
+            c.AddSortVisitor(new PopularSortVisitor());
+        });
+
+        // Act
+        var query = parser.BuildQuery("@custom:(one) keyword:a");
+        var sort = parser.BuildSort("@popular:desc keyword");
+
+        // Assert
+        Assert.Contains("\"terms\":{\"id\":[\"1\"]}", ElasticAssert.Serialize(query));
+        Assert.Contains("popularity", ElasticAssert.Serialize(sort));
+    }
+
+    [Fact]
+    public void Build_WithUnhandledAtFields_AppliesAliasesAndFieldRules()
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.RestrictedFields.Add("keyword");
+        options.RestrictedFields.Add("@secret");
+        var parser = CreateParser(c =>
+        {
+            c.ValidationOptions = options;
+            c.FieldMap = new FieldMap { { "@timestamp", "date" }, { "@hidden", "keyword" } };
+        });
+
+        // Act
+        var query = parser.BuildQuery("_exists_:@timestamp");
+
+        // Assert
+        ElasticAssert.Json("{'bool':{'filter':{'exists':{'field':'date'}}}}", query);
+        foreach (string expression in new[] { "@secret:x", "_exists_:@secret", "@hidden:x", "number:1 OR (@secret.raw:/x/)" })
+            Assert.Equal(QueryErrorCode.FieldRestricted, Assert.Throws<QueryValidationException>(() => parser.BuildQuery(expression)).Result.ValidationErrors[0].Code);
+        Assert.Throws<QueryValidationException>(() => parser.BuildSort("-@secret"));
+        Assert.Throws<QueryValidationException>(() => parser.BuildAggregations("terms:@secret"));
+    }
+
+    [Fact]
+    public void SetQuery_Null_ClearsHandledMarkUnlessAnotherIsSet()
+    {
+        var node = new FieldQueryNode { Field = "@x" };
+
+        node.SetQuery(new MatchAllQuery());
+        node.SetSort(new SortOptions());
+        node.SetQuery(null);
+        bool handledBySort = node.IsHandled();
+        node.SetSort(null);
+
+        Assert.True(handledBySort);
+        Assert.False(node.IsHandled());
+    }
+
     private static ElasticsearchQueryParser CreateParser(Action<ElasticsearchQueryParserConfiguration>? configure = null)
     {
         return new ElasticsearchQueryParser(c =>
@@ -228,6 +289,17 @@ public class CustomVisitorTests
                 ? new TermsQuery { Field = "id", Terms = new TermsQueryField(ids.Select(FieldValue.String).ToArray()) }
                 : new TermQuery("id", "none"));
             node.Query = null;
+            return node;
+        }
+    }
+
+    private sealed class PopularSortVisitor : QueryVisitor
+    {
+        protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
+        {
+            if (node.Field == "@popular")
+                node.SetSort(new SortOptions { Field = new FieldSort("popularity") { Order = SortOrder.Desc } });
+
             return node;
         }
     }
