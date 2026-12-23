@@ -138,6 +138,7 @@ changes from Foundatio.Parsers.
 
 ### Changed since 0.1.0 (breaking)
 
+- .NET 8 and EF Core 8 are no longer supported. The packages target .NET 10 and .NET 11.
 - The default operator is **AND** instead of OR, so `a b` requires both terms. Set
   `DefaultOperator = BooleanOperator.Or` to keep the old behavior.
 - Entity Framework: `name:john` compares for equality instead of `Contains`; write `name:*john*` to search within the
@@ -166,7 +167,7 @@ changes from Foundatio.Parsers.
 - Dependabot updates are grouped and monthly, auto-merge waits for CI and skips major updates, and `main` is built
   on a schedule.
 - Public API tracking with `Microsoft.CodeAnalysis.PublicApiAnalyzers` for all three packages.
-- Tests run on .NET 8 (EF Core 8) and .NET 10 (EF Core 10), including randomized robustness tests for the parser and
+- Tests run on .NET 10 (EF Core 10) and .NET 11 (EF Core 11), including randomized robustness tests for the parser and
   both providers, SQL Server and Elasticsearch integration tests, and a cross-engine parity suite that runs the same
   queries against both.
 - Documentation rewritten, with guides for migration, security, performance, sorting and aggregations, and

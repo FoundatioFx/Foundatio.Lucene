@@ -13,7 +13,7 @@ dotnet add package Foundatio.Lucene.Elasticsearch
 dotnet add package Foundatio.Lucene.EntityFramework
 ```
 
-The packages target .NET 8 and .NET 10.
+The packages target .NET 10 and .NET 11.
 
 ## Parsing
 

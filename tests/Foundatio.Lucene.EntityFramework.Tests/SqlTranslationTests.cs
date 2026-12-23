@@ -53,7 +53,6 @@ public partial class SqlTranslationTests : IDisposable
         Assert.Equal(expected.ToSql(), sql);
     }
 
-#if NET10_0_OR_GREATER
     [Theory]
     [InlineData("_exists_:detail.number", "IS NOT NULL")]
     [InlineData("_missing_:detail.number", "IS NULL")]
@@ -84,7 +83,6 @@ public partial class SqlTranslationTests : IDisposable
         public int Id { get; set; }
         public ComplexDetail? Detail { get; set; }
     }
-#endif
 
     private sealed class RequiredComplexContext(DbContextOptions<RequiredComplexContext> options) : DbContext(options)
     {

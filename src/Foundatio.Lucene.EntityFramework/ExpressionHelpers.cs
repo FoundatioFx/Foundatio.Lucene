@@ -195,7 +195,7 @@ internal static class ExpressionHelpers
     /// <summary>
     /// Guards relational comparisons with a null check before they are negated. SQL evaluates <c>NULL &gt; 5</c> as
     /// unknown, and <c>NOT</c> of unknown is still unknown, so <c>NOT (x &gt; 5)</c> would drop rows where <c>x</c> is
-    /// null (EF Core 8 doesn't compensate for this). With the guard the comparison is false for those rows, so
+    /// null. With the guard the comparison is false for those rows, so
     /// negating it includes them, as in Lucene and C#. Lambdas are skipped: <c>EXISTS</c> is never unknown.
     /// </summary>
     private sealed class NullSafeComparisons : ExpressionVisitor
