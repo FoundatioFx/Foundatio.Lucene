@@ -259,7 +259,7 @@ public class AggregationBuilderTests
     [InlineData("1y", "calendar_interval", "year")]
     [InlineData("year", "calendar_interval", "year")]
     [InlineData("23m", "fixed_interval", "23m")]
-    [InlineData("1.5h", "fixed_interval", "1.5h")]
+    [InlineData("90m", "fixed_interval", "90m")]
     [InlineData("2d", "fixed_interval", "2d")]
     public void BuildAggregations_WithDateHistogramInterval_UsesCalendarOrFixedInterval(string interval, string property, string value)
     {
@@ -811,4 +811,17 @@ public class AggregationBuilderTests
         Assert.Single(Assert.IsType<JsonObject>(nested));
     }
 
+    [Theory]
+    [InlineData("terms:keyword~0", "expected a positive integer")]
+    [InlineData("terms:(keyword tophits:_~0)", "expected a positive integer")]
+    [InlineData("date:date~1.5h", "1.5h")]
+    [InlineData("date:(date~1d @offset:1.5h)", "1.5h")]
+    public void BuildAggregations_WithSizeOrDurationElasticsearchRejects_ThrowsValidationException(string aggregations, string message)
+    {
+        var parser = TestMapping.CreateParser();
+
+        var exception = Assert.Throws<QueryValidationException>(() => parser.BuildAggregations(aggregations));
+
+        Assert.Contains(message, exception.Message);
+    }
 }

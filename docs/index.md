@@ -22,7 +22,7 @@ features:
     details: Terms, phrases, fields and field groups, ranges, boolean logic with clear precedence, wildcards, fuzzy, regex, date math, and saved-query includes.
   - icon: ⚡
     title: Fast
-    details: 36-45× faster parsing and 7-11× faster Elasticsearch query building than Foundatio.Parsers, with a fraction of the allocations.
+    details: 36-45× faster parsing and 4-11× faster Elasticsearch query building than Foundatio.Parsers, with a fraction of the allocations.
   - icon: 🔎
     title: Elasticsearch
     details: Mapping-aware Query DSL, aggregations, and sorts, including nested fields, geo, runtime fields, and time zones.

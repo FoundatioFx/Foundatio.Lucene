@@ -181,4 +181,18 @@ public class CustomFieldTests : IDisposable
 
         Assert.Equal(["John"], Names("age:30", parser, Options with { CustomFieldExpressionBuilder = DataValueBuilder }));
     }
+
+    [Theory]
+    [InlineData("city:*")]
+    [InlineData("city:(*)")]
+    public void BuildFilter_WithStarOnCustomField_IsExistsQuery(string query)
+    {
+        var parser = new EntityFrameworkQueryParser(c => c.UseCustomFieldExpressionBuilder(context =>
+        {
+            Assert.Equal("city", Assert.IsType<ExistsNode>(context.Node).Field);
+            return DataValueBuilder(context);
+        }));
+
+        Assert.Equal(["Jane", "John"], Names(query, parser).Order());
+    }
 }

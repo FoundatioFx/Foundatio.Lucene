@@ -154,6 +154,29 @@ public class DateQueryTests : IDisposable
         Assert.Contains(" < ", filter.Body.ToString());
     }
 
+    [Theory]
+    [InlineData("datetimeoffset:>=2024-01-31")]
+    [InlineData("datetimeoffset:\"2024-01-31T00:00:00+02:00\"")]
+    [InlineData("datetimeoffset:[2024-01-01 TO 2024-02-01]^\"America/Chicago\"")]
+    public void BuildFilter_WithDateTimeOffsetAndNonUtcOffset_UsesUtcParameters(string query)
+    {
+        var parser = new EntityFrameworkQueryParser(c => c.SetDefaultTimeZone(Chicago));
+
+        var filter = parser.BuildFilter<TypeSample>(query, new EntityFrameworkQueryOptions { Model = _db.Model });
+
+        Assert.All(CapturedValues(filter), value => Assert.Equal(TimeSpan.Zero, Assert.IsType<DateTimeOffset>(value).Offset));
+    }
+
+    [Theory]
+    [InlineData("America")]
+    [InlineData("Nope")]
+    public void ValidateQuery_WithUnknownTimeZone_ReturnsError(string timeZone)
+    {
+        var result = _parser.ValidateQuery<TypeSample>($"datetime:[2024 TO 2025]^{timeZone}", new EntityFrameworkQueryOptions { Model = _db.Model });
+
+        Assert.Contains("not a known time zone", Assert.Single(result.ValidationErrors).Message);
+    }
+
     internal static IEnumerable<object?> CapturedValues(System.Linq.Expressions.LambdaExpression filter)
     {
         var values = new List<object?>();

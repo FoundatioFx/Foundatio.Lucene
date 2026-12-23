@@ -165,4 +165,12 @@ public class FieldTypeTests : IDisposable
             CultureInfo.CurrentCulture = previous;
         }
     }
+
+    [Fact]
+    public void BuildFilter_WithCommaSeparatedEnumNames_IsRejectedUnlessFlags()
+    {
+        var ex = Assert.Throws<QueryValidationException>(() => _db.TypeSamples.Where("enum:\"Active,OnLeave\"", new EntityFrameworkQueryParser()));
+
+        Assert.Equal(QueryErrorCode.TypeConversionError, ex.ErrorCode);
+    }
 }

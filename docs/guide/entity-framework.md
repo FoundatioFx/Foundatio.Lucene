@@ -20,7 +20,7 @@ var employees = await db.Employees
     .ToListAsync();
 ```
 
-`Where` and `OrderBy` read the entity's fields from the model of the query's `DbSet`, so they work on any EF Core query, including ones that are already filtered or projected. A null or blank query leaves the query unchanged.
+`Where` and `OrderBy` read the entity's fields from the model of the query's `DbSet`, so they work on any EF Core query, including ones that are already filtered. A null or blank query leaves the query unchanged.
 
 To build the expression yourself, give the parser the model, either once or per request:
 

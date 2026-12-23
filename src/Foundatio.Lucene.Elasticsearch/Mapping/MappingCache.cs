@@ -31,6 +31,8 @@ internal sealed class MappingCache : IDisposable
     private LoadOperation? _inFlightLoad;
     private long _snapshotVersion;
     private long _generation;
+    private long _lastStartedLoad;
+    private long _lastPublishedLoad;
     private long _lastLoadAttemptTimestamp;
     private bool _throttleArmed;
     private bool _disposed;
@@ -195,7 +197,7 @@ internal sealed class MappingCache : IDisposable
                     return BeginResult.Immediate;
                 }
 
-                operation = new LoadOperation(_generation, armThrottleOnSuccess: false, isAsynchronous: false);
+                operation = new LoadOperation(++_lastStartedLoad, _generation, armThrottleOnSuccess: false, isAsynchronous: false);
                 return BeginResult.Independent;
             }
 
@@ -206,7 +208,7 @@ internal sealed class MappingCache : IDisposable
             }
 
             bool isAsynchronous = !synchronous && _loadServerMappingAsync is not null;
-            operation = new LoadOperation(_generation, armThrottleOnSuccess: !current.RequiresLoad, isAsynchronous);
+            operation = new LoadOperation(++_lastStartedLoad, _generation, armThrottleOnSuccess: !current.RequiresLoad, isAsynchronous);
             _inFlightLoad = operation;
             return BeginResult.Owner;
         }
@@ -305,8 +307,14 @@ internal sealed class MappingCache : IDisposable
 
                 result = LoadResult.Unavailable;
             }
+            else if (operation.Id < _lastPublishedLoad)
+            {
+                // A load that started later already published its mapping, which is at least as new.
+                result = LoadResult.Updated;
+            }
             else
             {
+                _lastPublishedLoad = operation.Id;
                 Volatile.Write(ref _snapshot, CreateLoadedSnapshot(current, mapping, revision));
                 if (operation.ArmThrottleOnSuccess)
                     RecordLoadAttempt();
@@ -366,9 +374,12 @@ internal sealed class MappingCache : IDisposable
         Independent
     }
 
-    private sealed class LoadOperation(long generation, bool armThrottleOnSuccess, bool isAsynchronous)
+    private sealed class LoadOperation(long id, long generation, bool armThrottleOnSuccess, bool isAsynchronous)
     {
         private readonly TaskCompletionSource<LoadResult> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Increases with every load that starts.</summary>
+        public long Id { get; } = id;
 
         /// <summary>The invalidation generation the load started in; an explicit refresh supersedes it.</summary>
         public long Generation { get; } = generation;

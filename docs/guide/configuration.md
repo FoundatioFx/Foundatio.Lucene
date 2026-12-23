@@ -69,7 +69,7 @@ c.Includes = new Dictionary<string, string>
 -@include:mine
 ```
 
-An expansion takes the reference's place, so `-@include:mine` excludes everything the saved query matches. Includes can use other includes; recursion is reported as an error, and depth and fan-out are limited by `MaxIncludeDepth` and `MaxIncludeExpansions`. Unresolved includes are errors unless `AllowUnresolvedIncludes` is set. Include text is parsed with the same parser options as the query.
+An expansion takes the reference's place, so `-@include:mine` excludes everything the saved query matches. Includes can use other includes; recursion is reported as an error, and nesting and fan-out are limited by `MaxIncludeDepth` and `MaxIncludeExpansions`. Unresolved includes are errors unless `AllowUnresolvedIncludes` is set. Include text is parsed with the same parser options as the query, and the expanded query as a whole must stay within `MaxDepth`. Names are matched exactly first and then ignoring case. Errors inside an include are reported at the position of the reference.
 
 ## Asynchronous resolution
 

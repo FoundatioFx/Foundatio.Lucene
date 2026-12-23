@@ -222,4 +222,29 @@ public class AggregationExpressionParserTests
         Assert.Throws<ArgumentException>(() => new AggregationExpression("", "a"));
         Assert.Throws<ArgumentNullException>(() => new AggregationExpression("terms", null!));
     }
+
+    [Theory]
+    [InlineData("terms:\"\"")]
+    [InlineData("terms:(\"\")")]
+    [InlineData("terms:(sta* min:created)")]
+    [InlineData("terms:(st?tus)")]
+    public void Parse_EmptyOrWildcardField_AddsError(string aggregations)
+    {
+        var result = new QueryValidationResult();
+
+        Assert.Empty(AggregationExpressionParser.Parse(aggregations, result));
+
+        Assert.Contains("must specify a field", Assert.Single(result.ValidationErrors).Message);
+    }
+
+    [Fact]
+    public void Parse_PrefixModifierValue_KeepsWildcard()
+    {
+        var result = new QueryValidationResult();
+
+        var aggregation = Assert.Single(AggregationExpressionParser.Parse("tophits:(_ @include:user* @exclude:a?b)", result));
+
+        Assert.True(result.IsValid);
+        Assert.Equal(["user*", "a?b"], aggregation.Modifiers.Select(m => m.Value));
+    }
 }

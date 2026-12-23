@@ -65,7 +65,7 @@ public static class QueryValidator
             var document = (QueryDocument)IncludeVisitor.Instance.Accept(parsed.Document, context);
             var fields = SortExpression.FromDocument(document, result);
             foreach (var field in fields)
-                RecordField(field.OriginalField, context);
+                ResolveField(field.OriginalField, context);
 
             if (context.ValidationOptions is { AllowedMaxSortFields: > 0 } sortOptions && fields.Count > sortOptions.AllowedMaxSortFields)
                 result.AddError($"Sort has {fields.Count} fields which exceeds the allowed maximum of {sortOptions.AllowedMaxSortFields}.");
@@ -90,26 +90,38 @@ public static class QueryValidator
         if (result.IsValid)
         {
             var document = (QueryDocument)IncludeVisitor.Instance.Accept(parsed.Document, context);
-            RecordAggregations(AggregationExpressionParser.FromDocument(document, result), context);
+            ResolveAggregations(AggregationExpressionParser.FromDocument(document, result), context);
             ValidationVisitor.ApplyRestrictions(context);
         }
 
         return Finish(context);
     }
 
-    private static void RecordAggregations(List<AggregationExpression> aggregations, IQueryVisitorContext context)
+    /// <summary>
+    /// Resolves the fields of aggregations and their sub-aggregations, recording the fields, operations, and nesting
+    /// depth they use in the validation result.
+    /// </summary>
+    internal static void ResolveAggregations(List<AggregationExpression> aggregations, IQueryVisitorContext context)
     {
         foreach (var aggregation in aggregations)
         {
             context.ValidationResult.AddOperation(aggregation.Type, aggregation.OriginalField);
             if (aggregation.OriginalField is { Length: > 0 } and not "_")
-                RecordField(aggregation.OriginalField, context);
+                aggregation.Field = ResolveField(aggregation.OriginalField, context);
 
-            RecordAggregations(aggregation.Aggregations, context);
+            if (!aggregation.IsGroup)
+                continue;
+
+            context.ValidationResult.CurrentNodeDepth++;
+            ResolveAggregations(aggregation.Aggregations, context);
+            context.ValidationResult.CurrentNodeDepth--;
         }
     }
 
-    private static void RecordField(string field, IQueryVisitorContext context)
+    /// <summary>
+    /// Resolves a field of a sort or aggregation expression, recording it in the validation result.
+    /// </summary>
+    internal static string ResolveField(string field, IQueryVisitorContext context)
     {
         var result = context.ValidationResult;
         if (!FieldResolverQueryVisitor.TryResolveField(field, context, out string resolved))
@@ -117,6 +129,7 @@ public static class QueryValidator
 
         result.ReferencedFields.Add(field);
         result.ResolvedFields.Add(resolved);
+        return resolved;
     }
 
     private static void Validate(QueryDocument document, IQueryVisitorContext context)
@@ -126,7 +139,7 @@ public static class QueryValidator
         ValidationVisitor.Instance.Accept(processed, context);
     }
 
-    private static IQueryVisitorContext Prepare(IQueryVisitorContext? context, QueryValidationOptions? options, QueryType type)
+    internal static IQueryVisitorContext Prepare(IQueryVisitorContext? context, QueryValidationOptions? options, QueryType type)
     {
         context ??= new QueryVisitorContext();
         if (options is not null)
@@ -137,13 +150,13 @@ public static class QueryValidator
         return context;
     }
 
-    private static void AddParseErrors(LuceneParseResult parsed, IQueryVisitorContext context)
+    internal static void AddParseErrors(LuceneParseResult parsed, IQueryVisitorContext context)
     {
         foreach (var error in parsed.Errors)
             context.ValidationResult.AddError(error.Message, error.Position, error.Code);
     }
 
-    private static QueryValidationResult Finish(IQueryVisitorContext context)
+    internal static QueryValidationResult Finish(IQueryVisitorContext context)
     {
         var result = context.ValidationResult;
         if (context.ValidationOptions is { ShouldThrow: true })
@@ -175,13 +188,8 @@ public static class QueryValidationExtensions
         if (result.IsSuccess)
             return QueryValidator.Validate(result.Document, options, context);
 
-        context ??= new QueryVisitorContext();
-        if (options is not null)
-            context.ValidationOptions = options;
-
-        foreach (var error in result.Errors)
-            context.ValidationResult.AddError(error.Message, error.Position, error.Code);
-
-        return context.ValidationResult;
+        context = QueryValidator.Prepare(context, options, QueryType.Query);
+        QueryValidator.AddParseErrors(result, context);
+        return QueryValidator.Finish(context);
     }
 }

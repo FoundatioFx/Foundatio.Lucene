@@ -38,8 +38,8 @@ public class SortBuilderTests
     }
 
     [Theory]
-    [InlineData("geo:\"51.5,-0.12\"", "[{'_geo_distance':{'distance_type':'arc','order':'asc','geo':{'lat':51.5,'lon':-0.12}}}]")]
-    [InlineData("-geo:u4pruydqqvj", "[{'_geo_distance':{'distance_type':'arc','order':'desc','geo':'u4pruydqqvj'}}]")]
+    [InlineData("geo:\"51.5,-0.12\"", "[{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'asc','geo':{'lat':51.5,'lon':-0.12}}}]")]
+    [InlineData("-geo:u4pruydqqvj", "[{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'desc','geo':'u4pruydqqvj'}}]")]
     public void BuildSort_WithValueOnGeoField_EmitsGeoDistanceSort(string sort, string expected)
     {
         var parser = TestMapping.CreateParser();
@@ -76,8 +76,8 @@ public class SortBuilderTests
         ElasticAssert.Json($$$$"""
             [
                 {'_score':{'order':'desc'}},
-                {'_geo_distance':{'distance_type':'arc','order':'desc','{{{{mappedField}}}}':{'lat':51.5,'lon':-0.12}{{{{nestedJson}}}}}},
-                {'_geo_distance':{'distance_type':'arc','order':'asc','{{{{mappedField}}}}':'u4pruydqqvj'{{{{nestedJson}}}}}}
+                {'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'desc','{{{{mappedField}}}}':{'lat':51.5,'lon':-0.12}{{{{nestedJson}}}}}},
+                {'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'asc','{{{{mappedField}}}}':'u4pruydqqvj'{{{{nestedJson}}}}}}
             ]
             """, result);
     }
@@ -115,7 +115,7 @@ public class SortBuilderTests
             string nested = $$$$"""{'path':'{{{{nestedPath}}}}'{{{{filter}}}}}""";
             if (nestedPath == "places.inner")
                 nested = $$$$"""{'path':'places','nested':{{{{nested}}}}}""";
-            expected.Add($$$$"""{'_geo_distance':{'distance_type':'arc','order':'{{{{order}}}}','{{{{nestedPath}}}}.{{{{field}}}}':'u4pruydqqvj','nested':{{{{nested}}}}}}""");
+            expected.Add($$$$"""{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'{{{{order}}}}','{{{{nestedPath}}}}.{{{{field}}}}':'u4pruydqqvj','nested':{{{{nested}}}}}}""");
         }
         ElasticAssert.Json("[" + string.Join(',', expected) + "]", result);
     }
@@ -135,7 +135,7 @@ public class SortBuilderTests
         var result = await parser.BuildSortAsync("places.inner.geo:u4pruydqqvj", cancellationToken: TestContext.Current.CancellationToken);
 
         // Assert
-        ElasticAssert.Json("[{'_geo_distance':{'distance_type':'arc','order':'asc','places.inner.geo':'u4pruydqqvj'}}]", result);
+        ElasticAssert.Json("[{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'asc','places.inner.geo':'u4pruydqqvj'}}]", result);
     }
 
     private static TypeMapping CreateGeoSortMapping()
@@ -340,9 +340,9 @@ public class SortBuilderTests
     }
 
     [Theory]
-    [InlineData("90,180", "[{'_geo_distance':{'distance_type':'arc','order':'asc','geo':{'lat':90,'lon':180}}}]")]
-    [InlineData("-90,-180", "[{'_geo_distance':{'distance_type':'arc','order':'asc','geo':{'lat':-90,'lon':-180}}}]")]
-    [InlineData("u4pruydqqvj", "[{'_geo_distance':{'distance_type':'arc','order':'asc','geo':'u4pruydqqvj'}}]")]
+    [InlineData("90,180", "[{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'asc','geo':{'lat':90,'lon':180}}}]")]
+    [InlineData("-90,-180", "[{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'asc','geo':{'lat':-90,'lon':-180}}}]")]
+    [InlineData("u4pruydqqvj", "[{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'asc','geo':'u4pruydqqvj'}}]")]
     public void BuildSort_WithValidGeoBoundaryOrGeohash_PreservesLocation(string location, string expected)
     {
         // Arrange
@@ -355,4 +355,58 @@ public class SortBuilderTests
         ElasticAssert.Json(expected, result);
     }
 
+    [Theory]
+    [InlineData("scaled", "[{'scaled':{'order':'asc','unmapped_type':'double'}}]")]
+    [InlineData("tokens", "[{'tokens':{'order':'asc','unmapped_type':'integer'}}]")]
+    [InlineData("labels.team", "[{'labels.team':{'order':'asc','unmapped_type':'keyword'}}]")]
+    [InlineData("suggested", "[{'suggested.raw':{'order':'asc','unmapped_type':'keyword'}}]")]
+    [InlineData("-_score _doc", "[{'_score':{'order':'desc'}},{'_doc':{'order':'asc'}}]")]
+    public void BuildSort_WithSpecializedFieldType_UsesSortableFieldAndUnmappedType(string sort, string expected)
+    {
+        // Arrange
+        var parser = new ElasticsearchQueryParser(c =>
+        {
+            c.ValidationOptions = new QueryValidationOptions { AllowUnresolvedFields = false };
+            c.UseMappings(new TypeMapping
+            {
+                Properties = new Properties
+                {
+                    { "scaled", new ScaledFloatNumberProperty { ScalingFactor = 100 } },
+                    { "tokens", new TokenCountProperty { Analyzer = "standard" } },
+                    { "labels", new FlattenedProperty() },
+                    { "suggested", new TextProperty { Fields = new Properties { { "complete", new CompletionProperty() }, { "count", new TokenCountProperty { Analyzer = "standard" } }, { "raw", new KeywordProperty() } } } }
+                }
+            });
+        });
+
+        // Act
+        var result = parser.BuildSort(sort);
+
+        // Assert
+        ElasticAssert.Json(expected, result);
+    }
+
+    [Theory]
+    [InlineData("_score:5")]
+    [InlineData("_doc:bogus")]
+    public void BuildSort_WithValueOnBuiltInField_ThrowsValidationException(string sort)
+    {
+        var parser = TestMapping.CreateParser();
+
+        Assert.Throws<QueryValidationException>(() => parser.BuildSort(sort));
+    }
+
+    [Fact]
+    public async Task BuildSortAsync_WithRuntimeGeoPoint_SortsByDistance()
+    {
+        // Arrange
+        var parser = TestMapping.CreateParser(c => c.RuntimeFieldResolver = (field, _, _) =>
+            ValueTask.FromResult(field == "position" ? new ElasticRuntimeField(field, RuntimeFieldType.GeoPoint) : null));
+
+        // Act
+        var result = await parser.BuildSortAsync("position:\"51.5,-0.12\"", cancellationToken: TestContext.Current.CancellationToken);
+
+        // Assert
+        ElasticAssert.Json("[{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'asc','position':{'lat':51.5,'lon':-0.12}}}]", result);
+    }
 }

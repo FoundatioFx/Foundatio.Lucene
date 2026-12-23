@@ -394,4 +394,24 @@ public class NestedQueryTests
 
         ElasticAssert.Json("{'nested':{'path':'children','query':{'bool':{'minimum_should_match':1,'should':[{'term':{'children.name':{'value':'a'}}},{'term':{'children.name':{'value':'b'}}}]}}}}", result);
     }
+
+    [Fact]
+    public void BuildQuery_WithSiblingNestedPathsInsideExplicitGroup_KeepsClausesOnOneParentDocument()
+    {
+        var parser = TestMapping.CreateScoringParser();
+
+        var result = parser.BuildQuery("children:(children.grand.name:a AND children.toys.name:b)");
+
+        ElasticAssert.Json("{'nested':{'path':'children','query':{'bool':{'must':[{'nested':{'path':'children.grand','query':{'term':{'children.grand.name':{'value':'a'}}}}},{'nested':{'path':'children.toys','query':{'term':{'children.toys.name':{'value':'b'}}}}}]}}}}", result);
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithNestedFilterResolverTimeout_ThrowsValidationException()
+    {
+        var parser = TestMapping.CreateParser(c => c.NestedFilterResolver = (_, _, _) => throw new TaskCanceledException("lookup timed out"));
+
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("resellers.price:10", cancellationToken: TestContext.Current.CancellationToken).AsTask());
+
+        Assert.Contains("lookup timed out", exception.Message);
+    }
 }

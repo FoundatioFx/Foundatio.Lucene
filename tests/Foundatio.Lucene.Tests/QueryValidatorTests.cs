@@ -471,4 +471,34 @@ public class QueryValidatorTests
         Assert.Equal(2, includes.Count);
         Assert.Single(fieldMap);
     }
+
+    [Theory]
+    [InlineData("terms:(a terms:(b terms:(c min:d)))", 4)]
+    [InlineData("terms:a", 1)]
+    public void ValidateAggregations_NestedAggregations_CountsDepth(string aggregations, int expectedDepth)
+    {
+        var limited = QueryValidator.ValidateAggregations(aggregations, new QueryValidationOptions { AllowedMaxNodeDepth = 3 });
+
+        Assert.Equal(expectedDepth, limited.MaxNodeDepth);
+        Assert.Equal(expectedDepth <= 3, limited.IsValid);
+    }
+
+    [Fact]
+    public void Validate_ParseResultWithErrors_HonorsShouldThrow()
+    {
+        var parsed = LuceneQuery.Parse("(a");
+
+        Assert.False(parsed.Validate().IsValid);
+        Assert.Throws<QueryValidationException>(() => parsed.Validate(new QueryValidationOptions { ShouldThrow = true }));
+    }
+
+    [Fact]
+    public void ValidateSort_RestrictedField_NamesTheExpressionKind()
+    {
+        var options = new QueryValidationOptions();
+        options.RestrictedFields.Add("secret");
+
+        Assert.StartsWith("Sort uses field(s) (secret)", QueryValidator.ValidateSort("secret", options).Message);
+        Assert.StartsWith("Aggregation uses field(s) (secret)", QueryValidator.ValidateAggregations("terms:secret", options).Message);
+    }
 }

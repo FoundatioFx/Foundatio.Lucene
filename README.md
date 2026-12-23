@@ -12,7 +12,7 @@ This project is a modern replacement for [Foundatio.Parsers](https://github.com/
 ## ✨ Why Choose Foundatio Lucene?
 
 - 🔍 **Full Lucene syntax** - terms, phrases, fields, field groups, ranges, boolean logic with clear precedence, wildcards, fuzzy, regex, date math, includes
-- ⚡ **Fast** - 36-45× faster parsing and 7-11× faster Elasticsearch query building than Foundatio.Parsers, with a fraction of the allocations ([benchmarks](https://lucene.foundatio.dev/guide/performance.html))
+- ⚡ **Fast** - 36-45× faster parsing and 4-11× faster Elasticsearch query building than Foundatio.Parsers, with a fraction of the allocations ([benchmarks](https://lucene.foundatio.dev/guide/performance.html))
 - 🔎 **Elasticsearch** - mapping-aware Query DSL, aggregations, and sorts (nested, geo, runtime fields, time zones) with the official 9.x client
 - 🗄️ **Entity Framework Core** - translate queries and sorts to LINQ expressions that run on the server
 - 📊 **Sort and aggregation expressions** - `-created +title`, `terms:(status~10 max:created) date:created~1d`

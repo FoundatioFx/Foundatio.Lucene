@@ -17,8 +17,8 @@ public sealed record EntityFrameworkQueryOptions : QueryOptionsBase
     public static EntityFrameworkQueryOptions Empty { get; } = new();
 
     /// <summary>
-    /// The EF Core model used to discover fields. The <c>DbSet</c> and <c>IQueryable</c> extension methods set it
-    /// automatically.
+    /// The EF Core model used to discover fields. When null, the <c>DbSet</c> and <c>IQueryable</c> extension methods use
+    /// the model of the query's source, and the parser uses <see cref="EntityFrameworkQueryParserConfiguration.Model"/>.
     /// </summary>
     public IModel? Model { get; init; }
 

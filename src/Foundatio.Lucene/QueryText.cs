@@ -7,7 +7,7 @@ namespace Foundatio.Lucene;
 /// </summary>
 public static class QueryText
 {
-    private static readonly SearchValues<char> SpecialCharacters = SearchValues.Create("+-!(){}[]^\"~*?:\\/&| \t\r\n");
+    private static readonly SearchValues<char> SpecialCharacters = SearchValues.Create("+-!(){}[]^\"~*?:\\/&|<> \t\r\n");
     private static readonly SearchValues<char> PhraseSpecialCharacters = SearchValues.Create("\"\\");
 
     /// <summary>
@@ -61,12 +61,13 @@ public static class QueryText
     }
 
     /// <summary>
-    /// Escapes all characters that have special meaning in an unquoted Lucene term, including whitespace.
+    /// Escapes all characters that have special meaning in an unquoted Lucene term, including whitespace. Text that is
+    /// exactly an operator (<c>AND</c>, <c>OR</c>, <c>NOT</c>) is escaped too, so the result always parses as one term.
     /// </summary>
     public static string Escape(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return EscapeCore(text, SpecialCharacters);
+        return IsOperator(text) ? "\\" + text : EscapeCore(text, SpecialCharacters, escapeWhiteSpace: true);
     }
 
     /// <summary>
@@ -75,41 +76,25 @@ public static class QueryText
     public static string EscapePhrase(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return EscapeCore(text, PhraseSpecialCharacters);
+        return EscapeCore(text, PhraseSpecialCharacters, escapeWhiteSpace: false);
     }
 
     /// <summary>
-    /// Escapes special characters but leaves <c>*</c> and <c>?</c> so they keep their wildcard meaning.
+    /// Whether <paramref name="text"/> is read as an operator when it is written unescaped.
     /// </summary>
-    internal static string EscapeExceptWildcards(string text)
-    {
-        if (text.AsSpan().IndexOfAny(SpecialCharacters) < 0)
-            return text;
+    internal static bool IsOperator(string text) => text is "AND" or "OR" or "NOT";
 
-        var builder = new System.Text.StringBuilder(text.Length + 4);
-        foreach (char c in text)
+    private static string EscapeCore(string text, SearchValues<char> special, bool escapeWhiteSpace)
+    {
+        System.Text.StringBuilder? builder = null;
+        for (int i = 0; i < text.Length; i++)
         {
-            if (c is not '*' and not '?' && SpecialCharacters.Contains(c))
-                builder.Append('\\');
-            builder.Append(c);
+            char c = text[i];
+            if (special.Contains(c) || escapeWhiteSpace && char.IsWhiteSpace(c))
+                (builder ??= new System.Text.StringBuilder(text.Length + 4).Append(text, 0, i)).Append('\\');
+            builder?.Append(c);
         }
 
-        return builder.ToString();
-    }
-
-    private static string EscapeCore(string text, SearchValues<char> special)
-    {
-        if (text.AsSpan().IndexOfAny(special) < 0)
-            return text;
-
-        var builder = new System.Text.StringBuilder(text.Length + 4);
-        foreach (char c in text)
-        {
-            if (special.Contains(c))
-                builder.Append('\\');
-            builder.Append(c);
-        }
-
-        return builder.ToString();
+        return builder?.ToString() ?? text;
     }
 }

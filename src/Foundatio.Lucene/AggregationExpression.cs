@@ -268,7 +268,7 @@ public static class AggregationExpressionParser
                     Order = order,
                     Position = node.StartPosition
                 };
-            case PhraseNode phrase:
+            case PhraseNode { Phrase.Length: > 0 } phrase:
                 return new AggregationExpression(type, phrase.Phrase)
                 {
                     ProximityText = phrase.ProximityText,
@@ -300,7 +300,7 @@ public static class AggregationExpressionParser
         var items = new List<(QueryNode Node, ClauseModifier Modifier)>();
         Flatten(group.Query, ClauseModifier.None, items);
 
-        if (items.Count == 0 || items[0].Node is not (TermNode or PhraseNode))
+        if (items.Count == 0 || items[0].Node is not (TermNode { IsWildcard: false, IsPrefix: false } or PhraseNode { Phrase.Length: > 0 }))
         {
             result.AddError($"Aggregations ({type}) must specify a field.", node.StartPosition);
             return null;
@@ -393,7 +393,7 @@ public static class AggregationExpressionParser
         switch (node.Query)
         {
             case TermNode term:
-                aggregation.Modifiers.Add(new AggregationModifier(name, term.UnescapedTerm, IsExcluded: isExcluded, Position: node.StartPosition));
+                aggregation.Modifiers.Add(new AggregationModifier(name, term.IsPrefix ? term.UnescapedTerm + "*" : term.UnescapedTerm, IsExcluded: isExcluded, Position: node.StartPosition));
                 break;
             case PhraseNode phrase:
                 aggregation.Modifiers.Add(new AggregationModifier(name, phrase.Phrase, IsExcluded: isExcluded, Position: node.StartPosition));

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using System.Text;
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.Mapping;
 using Microsoft.Extensions.Logging;
@@ -385,8 +384,9 @@ public sealed class ElasticMappingResolver : IDisposable
     /// <remarks>
     /// A field that is unmapped or not analyzed is returned as its canonical path (an alias keeps its own path). An
     /// analyzed field (see <see cref="IsPropertyAnalyzed(IProperty?)"/>) resolves through aliases and returns its
-    /// non-analyzed sub-field named <paramref name="preferredSubField"/>, else its first non-analyzed sub-field,
-    /// else the analyzed field itself.
+    /// non-analyzed sub-field named <paramref name="preferredSubField"/>, else its first <c>keyword</c> sub-field, else
+    /// its first other non-analyzed sub-field, else the analyzed field itself. Sub-fields that don't hold the value
+    /// (<c>completion</c>, <c>search_as_you_type</c>, <c>match_only_text</c>, and <c>token_count</c>) are never used.
     /// </remarks>
     public string GetNonAnalyzedFieldName(string field, string? preferredSubField = null)
     {
@@ -404,20 +404,10 @@ public sealed class ElasticMappingResolver : IDisposable
         if (children is null || children.Count == 0)
             return target.FullPath;
 
-        MergedNode? nonAnalyzed = null;
-        foreach (var child in children.Nodes)
-        {
-            if (!IsNonAnalyzed(child.Property))
-                continue;
-
-            if (child.Name == preferredSubField)
-            {
-                nonAnalyzed = child;
-                break;
-            }
-
-            nonAnalyzed ??= child;
-        }
+        var candidates = children.Nodes.Where(c => IsNonAnalyzed(c.Property)).ToList();
+        var nonAnalyzed = candidates.Find(c => c.Name == preferredSubField)
+            ?? candidates.Find(c => c.Property is KeywordProperty)
+            ?? candidates.FirstOrDefault();
 
         return nonAnalyzed is not null ? $"{target.FullPath}.{nonAnalyzed.Name}" : target.FullPath;
     }
@@ -425,7 +415,14 @@ public sealed class ElasticMappingResolver : IDisposable
     /// <inheritdoc cref="GetNonAnalyzedFieldName(string, string?)"/>
     public string GetNonAnalyzedFieldName(Field field, string? preferredSubField = null) => GetNonAnalyzedFieldName(InferFieldName(field), preferredSubField);
 
-    private bool IsNonAnalyzed(IProperty property) => property is KeywordProperty || !IsPropertyAnalyzed(property);
+    /// <summary>
+    /// Whether a sub-field holds the exact value of its parent, so it can stand in for it when sorting or aggregating.
+    /// </summary>
+    private bool IsNonAnalyzed(IProperty property)
+    {
+        return !IsPropertyAnalyzed(property)
+            && property is not (CompletionProperty or SearchAsYouTypeProperty or MatchOnlyTextProperty or TokenCountProperty);
+    }
 
     /// <summary>
     /// Whether a field (following aliases) is analyzed. Blank names are treated as analyzed and unmapped fields as not analyzed.
@@ -600,8 +597,18 @@ public sealed class ElasticMappingResolver : IDisposable
         _cache.Dispose();
     }
 
+    /// <summary>
+    /// Whether <paramref name="field"/> is a metadata field that every index has and that can be queried. They are not
+    /// part of the mapping, so looking them up must not trigger a reload.
+    /// </summary>
+    internal static bool IsMetadataField(string field) => field is "_id" or "_index" or "_routing" or "_ignored" or "_tier"
+        or "_seq_no" or "_field_names" or "_size" or "_version" or "_doc_count" or "_nested_path";
+
     private ElasticFieldMapping ResolveSynchronously(string field, bool followAlias, MappingSnapshot snapshot)
     {
+        if (IsMetadataField(field))
+            return new ElasticFieldMapping(field, null);
+
         var loadResult = LoadResult.Unavailable;
         bool loaded = false;
         if (snapshot.RequiresLoad)
@@ -684,7 +691,7 @@ public sealed class ElasticMappingResolver : IDisposable
         List<string>? missing = null;
         foreach (string field in fields)
         {
-            if (!LookupInSnapshot(field, followAlias: true, snapshot).Found)
+            if (!IsMetadataField(field) && !LookupInSnapshot(field, followAlias: true, snapshot).Found)
                 (missing ??= []).Add(field);
         }
 
@@ -716,40 +723,47 @@ public sealed class ElasticMappingResolver : IDisposable
     /// Walks a dotted field name through the merged property tree, resolving each part to its canonical name. Parts
     /// past the deepest resolvable one are appended unchanged so callers still get a usable path for an unmapped field.
     /// </summary>
-    private static ElasticFieldMapping Resolve(string field, MergedProperties? properties)
+    private static ElasticFieldMapping Resolve(string field, MergedProperties? properties) => Resolve(field, null, properties, null);
+
+    private static ElasticFieldMapping Resolve(string field, string? parentPath, MergedProperties? properties, IReadOnlyList<string>? nestedPathChain)
     {
-        int start = 0;
-        StringBuilder? resolvedName = null;
-        List<string>? nestedPathChain = null;
+        ElasticFieldMapping? unmapped = null;
+        int separator = -1;
 
-        while (true)
+        // A mapped name can itself contain dots (subobjects: false), so longer names are tried when shorter ones don't lead to a field.
+        for (int parts = 1; parts <= (properties?.MaxNameParts ?? 0); parts++)
         {
-            int separator = field.IndexOf('.', start);
-            string part = separator < 0 ? field[start..] : field[start..separator];
-
-            if (properties is null || !properties.TryGetNode(part, out var matched))
+            separator = field.IndexOf('.', separator + 1);
+            string name = separator < 0 ? field : field[..separator];
+            if (properties!.TryGetNode(name, out var matched))
             {
-                string remainder = field[start..];
-                if (resolvedName is null)
-                    return new ElasticFieldMapping(remainder, null);
+                var mapping = Resolve(matched, separator < 0 ? null : field[(separator + 1)..], parentPath, nestedPathChain);
+                if (mapping.Found)
+                    return mapping;
 
-                return new ElasticFieldMapping(resolvedName.Append('.').Append(remainder).ToString(), null, null, nestedPathChain);
+                unmapped ??= mapping;
             }
 
-            if (resolvedName is null)
-                resolvedName = new StringBuilder(matched.Name);
-            else
-                resolvedName.Append('.').Append(matched.Name);
-
-            if (matched.Property is NestedProperty)
-                (nestedPathChain ??= []).Add(resolvedName.ToString());
-
             if (separator < 0)
-                return new ElasticFieldMapping(resolvedName.ToString(), matched.Property, matched.Children, nestedPathChain);
-
-            properties = matched.Children;
-            start = separator + 1;
+                break;
         }
+
+        return unmapped ?? new ElasticFieldMapping(parentPath is null ? field : $"{parentPath}.{field}", null, null, nestedPathChain);
+    }
+
+    private static ElasticFieldMapping Resolve(MergedNode node, string? remainder, string? parentPath, IReadOnlyList<string>? nestedPathChain)
+    {
+        string path = parentPath is null ? node.Name : $"{parentPath}.{node.Name}";
+        if (node.Property is NestedProperty)
+            nestedPathChain = [.. nestedPathChain ?? [], path];
+
+        if (remainder is null)
+            return new ElasticFieldMapping(path, node.Property, node.Children, nestedPathChain);
+
+        var mapping = Resolve(remainder, path, node.Children, nestedPathChain);
+        return !mapping.Found && node.Property is FlattenedProperty
+            ? new ElasticFieldMapping($"{path}.{remainder}", node.Property, null, nestedPathChain) { IsFlattenedKey = true }
+            : mapping;
     }
 
     private static ElasticFieldMapping CreateUnmapped(ElasticFieldMapping alias) => new(alias.FullPath, null, null, alias.NestedPathChain);

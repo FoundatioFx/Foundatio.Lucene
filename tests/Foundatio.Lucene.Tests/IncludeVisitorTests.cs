@@ -413,6 +413,65 @@ public class IncludeVisitorTests
         Assert.Empty(failures);
     }
 
+    [Fact]
+    public void ExpandIncludes_NamesDifferingByCase_PrefersExactMatch()
+    {
+        var includes = new Dictionary<string, string> { ["Open"] = "a:1", ["open"] = "b:2" };
+
+        Assert.Equal("(a:1) (b:2) (a:1)", QueryStringBuilder.ToQueryString(LuceneQuery.Parse("@include:Open @include:open @include:OPEN").Document.ExpandIncludes(includes)));
+    }
+
+    [Fact]
+    public void ExpandIncludes_IncludeReferencingNameDifferingByCase_IsNotRecursive()
+    {
+        var includes = new Dictionary<string, string> { ["Open"] = "@include:open", ["open"] = "b:2" };
+        var context = new QueryVisitorContext();
+
+        LuceneQuery.Parse("@include:Open").Document.ExpandIncludes(includes, context);
+
+        Assert.True(context.ValidationResult.IsValid);
+    }
+
+    [Fact]
+    public void ExpandIncludes_CombinedNestingTooDeep_AddsError()
+    {
+        // Arrange
+        var options = new LuceneParserOptions { MaxDepth = 10 };
+        var includes = new Dictionary<string, string>();
+        for (int i = 0; i < 9; i++)
+            includes[$"i{i}"] = $"{new string('(', 8)}@include:i{i + 1}{new string(')', 8)}";
+        includes["i9"] = "a:1";
+        var context = new QueryVisitorContext { ParserOptions = options };
+
+        // Act
+        LuceneQuery.Parse("@include:i0", options).Document.ExpandIncludes(includes, context);
+
+        // Assert
+        Assert.Equal(QueryErrorCode.MaxDepthExceeded, Assert.Single(context.ValidationResult.ValidationErrors).Code);
+    }
+
+    [Fact]
+    public void ExpandIncludes_ErrorInsideInclude_ReportsPositionOfReference()
+    {
+        var includes = new Dictionary<string, string> { ["outer"] = "a:1 b:2 @include:self", ["self"] = "@include:self" };
+        var context = new QueryVisitorContext();
+
+        LuceneQuery.Parse("status:open @include:outer").Document.ExpandIncludes(includes, context);
+
+        Assert.Equal(12, Assert.Single(context.ValidationResult.ValidationErrors).Position);
+    }
+
+    [Fact]
+    public void ExpandIncludes_ReusedContextWithDifferentIncludes_UsesCurrentText()
+    {
+        var context = new QueryVisitorContext();
+
+        LuceneQuery.Parse("@include:a").Document.ExpandIncludes(new Dictionary<string, string> { ["a"] = "x:1" }, context);
+        var second = LuceneQuery.Parse("@include:a").Document.ExpandIncludes(new Dictionary<string, string> { ["a"] = "y:2" }, context);
+
+        Assert.Equal("(y:2)", QueryStringBuilder.ToQueryString(second));
+    }
+
     private static Dictionary<string, string> CreateIncludes() => new()
     {
         ["simple"] = "status:active",

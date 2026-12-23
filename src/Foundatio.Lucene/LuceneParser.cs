@@ -34,11 +34,12 @@ internal sealed class LuceneParser
         var document = new QueryDocument { StartLine = 1, StartColumn = 1 };
 
         var query = ParseOr();
+        BooleanQueryNode? recovery = null;
         while (!IsAtEnd)
         {
             ReportUnexpected(Current);
             Advance();
-            query = Combine(query, ParseOr());
+            query = Combine(query, ParseOr(), ref recovery);
         }
 
         document.Query = query;
@@ -244,11 +245,12 @@ internal sealed class LuceneParser
         }
 
         var inner = ParseOr();
+        BooleanQueryNode? recovery = null;
         while (!IsAtEnd && Current.Type != TokenType.RightParen)
         {
             ReportUnexpected(Current);
             Advance();
-            inner = Combine(inner, ParseOr());
+            inner = Combine(inner, ParseOr(), ref recovery);
         }
 
         if (Current.Type == TokenType.RightParen)
@@ -293,14 +295,11 @@ internal sealed class LuceneParser
         switch (Current.Type)
         {
             case TokenType.Term when IsStar(Current):
-                var starToken = Current;
                 Advance();
-                if (fieldSpan is "*")
-                    return SetSpan(new MatchAllNode(), fieldToken);
-
-                var exists = SetSpan(new ExistsNode { FieldMemory = field }, fieldToken);
-                exists.EndPosition = starToken.EndPosition;
-                return exists;
+                QueryNode star = fieldSpan is "*" ? new MatchAllNode() : new ExistsNode { FieldMemory = field };
+                SetSpan(star, fieldToken);
+                ParseModifiers(star);
+                return star;
             case TokenType.LeftParen:
                 value = ParseGroup();
                 break;
@@ -577,7 +576,11 @@ internal sealed class LuceneParser
         return SetSpan(node, clause.Node, clause.Node);
     }
 
-    private QueryNode? Combine(QueryNode? left, QueryNode? right)
+    /// <summary>
+    /// Joins what was parsed before and after an unexpected token. Every part is a clause of one
+    /// <paramref name="recovery"/> node, so the depth of the tree doesn't grow with the number of errors.
+    /// </summary>
+    private QueryNode? Combine(QueryNode? left, QueryNode? right, ref BooleanQueryNode? recovery)
     {
         if (left is null)
             return right;
@@ -585,8 +588,9 @@ internal sealed class LuceneParser
             return left;
 
         var occur = _options.DefaultOperator == BooleanOperator.And ? Occur.Must : Occur.Should;
-        var node = new BooleanQueryNode { Clauses = [new BooleanClause(left, occur), new BooleanClause(right, occur)] };
-        return SetSpan(node, left, right);
+        recovery ??= new BooleanQueryNode { Clauses = [new BooleanClause(left, occur)] };
+        recovery.Clauses.Add(new BooleanClause(right, occur));
+        return SetSpan(recovery, left, right);
     }
 
     private void SkipBalancedGroup()

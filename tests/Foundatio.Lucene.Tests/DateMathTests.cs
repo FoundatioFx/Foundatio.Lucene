@@ -291,6 +291,28 @@ public class DateMathTests
     }
 
     [Theory]
+    [InlineData("12-31-2024", "2024-12-31T00:00:00-06:00")]
+    [InlineData("31-Dec-2024", "2024-12-31T00:00:00-06:00")]
+    [InlineData("12-31-2024 10:30", "2024-12-31T10:30:00-06:00")]
+    [InlineData("10:30 12-31-2024", "2024-12-31T10:30:00-06:00")]
+    [InlineData("Tue, 31 Dec 2024 10:30:00 +0200", "2024-12-31T10:30:00+02:00")]
+    [InlineData("12/31/2024 10:30:00 PM +02:00", "2024-12-31T22:30:00+02:00")]
+    public void Parse_DateEndingInYearOrOffset_OnlyTreatsOffsetAfterTimeAsOffset(string expression, string expected)
+    {
+        AssertDate(expected, DateMath.Parse(expression, Now, Chicago));
+    }
+
+    [Theory]
+    [InlineData("\u0662\u0660\u0662\u0664-01-01")]
+    [InlineData("now-\u0661d")]
+    [InlineData("2024-01-01||+\u0661d")]
+    public void TryParse_NonAsciiDigits_ReturnsFalse(string expression)
+    {
+        Assert.False(DateMath.TryParse(expression, Now, TimeZoneInfo.Utc, false, out _));
+        Assert.False(DateMath.IsValidExpression(expression));
+    }
+
+    [Theory]
     [InlineData("de-DE")]
     [InlineData("th-TH")]
     [InlineData("ar-SA")]

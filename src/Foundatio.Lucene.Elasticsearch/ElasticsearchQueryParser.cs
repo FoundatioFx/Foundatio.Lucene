@@ -187,7 +187,14 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     /// </summary>
     public QueryResult<Query> TryBuildQuery(string query, ElasticsearchQueryOptions? options = null)
     {
-        return QueryResult.Try(() => BuildQuery(query, options));
+        try
+        {
+            return QueryResult<Query>.Success(BuildQuery(query, options));
+        }
+        catch (QueryException ex)
+        {
+            return QueryResult<Query>.Failure(ex);
+        }
     }
 
     /// <summary>
@@ -425,7 +432,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     protected override async ValueTask OnResolveAsync(QueryType type, QueryDocument document, IReadOnlyDictionary<string, string> fields, ElasticsearchQueryVisitorContext context, CancellationToken cancellationToken)
     {
         var resolver = context.MappingResolver;
-        var resolvedFields = fields.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var resolvedFields = fields.Values.Where(f => !IsBuiltInField(f, type)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         if (resolver is not null)
             await resolver.EnsureFieldsAsync(resolvedFields, cancellationToken).ConfigureAwait(false);
@@ -442,7 +449,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
                 {
                     runtimeField = await runtimeFieldResolver(field, context, cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     context.ValidationResult.AddError($"Error in runtime field resolver callback when resolving field ({field}): {ex.Message}", code: QueryErrorCode.UnresolvedField);
                     continue;
@@ -473,7 +480,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
                     var filter = await nestedFilterResolver(new NestedFilterContext(path, original, resolved), context, cancellationToken).ConfigureAwait(false);
                     context.SetNestedFilter(path, resolved, filter);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     context.ValidationResult.AddError($"Error in nested filter resolver callback for path ({path}): {ex.Message}");
                 }
@@ -490,7 +497,7 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     {
         var texts = new HashSet<string>(StringComparer.Ordinal);
         int includeExpansions = 0;
-        CollectGeoTerms(document, field: null, context, texts, includeDepth: 0, ref includeExpansions);
+        CollectGeoTerms(document, field: null, context, texts, includeDepth: 0, groupDepth: 0, ref includeExpansions);
 
         foreach (string text in texts)
         {
@@ -499,29 +506,30 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
                 if (await context.GeoLocationResolver!(text, context, cancellationToken).ConfigureAwait(false) is { } location)
                     context.SetGeoLocation(text, location);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 context.ValidationResult.AddError($"Error in geo location resolver callback when resolving ({text}): {ex.Message}");
             }
         }
     }
 
-    private static void CollectGeoTerms(QueryNode? node, string? field, ElasticsearchQueryVisitorContext context, HashSet<string> texts, int includeDepth, ref int includeExpansions)
+    private static void CollectGeoTerms(QueryNode? node, string? field, ElasticsearchQueryVisitorContext context, HashSet<string> texts, int includeDepth, int groupDepth, ref int includeExpansions)
     {
         switch (node)
         {
             case QueryDocument document:
-                CollectGeoTerms(document.Query, field, context, texts, includeDepth, ref includeExpansions);
+                CollectGeoTerms(document.Query, field, context, texts, includeDepth, groupDepth, ref includeExpansions);
                 break;
             case GroupNode group:
-                CollectGeoTerms(group.Query, field, context, texts, includeDepth, ref includeExpansions);
+                if (groupDepth < context.ParserOptions.MaxDepth)
+                    CollectGeoTerms(group.Query, field, context, texts, includeDepth, groupDepth + 1, ref includeExpansions);
                 break;
             case NotNode not:
-                CollectGeoTerms(not.Query, field, context, texts, includeDepth, ref includeExpansions);
+                CollectGeoTerms(not.Query, field, context, texts, includeDepth, groupDepth, ref includeExpansions);
                 break;
             case BooleanQueryNode boolean:
                 foreach (var clause in boolean.Clauses)
-                    CollectGeoTerms(clause.Query, field, context, texts, includeDepth, ref includeExpansions);
+                    CollectGeoTerms(clause.Query, field, context, texts, includeDepth, groupDepth, ref includeExpansions);
                 break;
             case FieldQueryNode include when IncludeVisitor.IsInclude(include):
                 var options = context.ValidationOptions ?? new QueryValidationOptions();
@@ -530,12 +538,13 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
                     && IncludeVisitor.GetIncludeName(include) is { } name
                     && context.Includes?.TryGetValue(name, out string? text) == true
                     && !string.IsNullOrWhiteSpace(text)
-                    && ++includeExpansions <= options.MaxIncludeExpansions)
-                    CollectGeoTerms(LuceneQuery.Parse(text, context.ParserOptions).Document, field, context, texts, includeDepth + 1, ref includeExpansions);
+                    && ++includeExpansions <= options.MaxIncludeExpansions
+                    && LuceneQuery.Parse(text, context.ParserOptions) is { IsSuccess: true } parsed)
+                    CollectGeoTerms(parsed.Document, field, context, texts, includeDepth + 1, groupDepth + 1, ref includeExpansions);
                 break;
             case FieldQueryNode fieldNode:
                 FieldResolverQueryVisitor.TryResolveField(fieldNode.Field, context, out string resolved);
-                CollectGeoTerms(fieldNode.Query, resolved, context, texts, includeDepth, ref includeExpansions);
+                CollectGeoTerms(fieldNode.Query, resolved, context, texts, includeDepth, groupDepth, ref includeExpansions);
                 break;
             case TermNode term when field is not null && IsGeoField(field, context):
                 texts.Add(term.UnescapedTerm);
@@ -550,6 +559,14 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     {
         return context.MappingResolver?.GetMapping(field, followAlias: true) is { Property: GeoPointProperty }
             || context.GetRuntimeField(field)?.Type == RuntimeFieldType.GeoPoint;
+    }
+
+    /// <summary>
+    /// Whether Elasticsearch defines the field itself, so it is never part of the mapping.
+    /// </summary>
+    private static bool IsBuiltInField(string field, QueryType type)
+    {
+        return ElasticMappingResolver.IsMetadataField(field) || type == QueryType.Sort && field is ("_score" or "_doc");
     }
 
     /// <summary>
@@ -572,8 +589,17 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
             if (resolved is null)
                 return null;
 
+            if (IsBuiltInField(resolved, ctx.QueryType))
+                return resolved;
+
             if (resolver.GetMapping(resolved) is { Found: true } mapping)
+            {
+                // Field rules also apply to the target of an alias field.
+                if (mapping.Property is FieldAliasProperty && resolver.GetMapping(resolved, followAlias: true) is { Found: true } target)
+                    ctx.ValidationResult.ResolvedFields.Add(target.FullPath);
+
                 return mapping.FullPath;
+            }
 
             if (context.GetRuntimeField(resolved) is { } runtimeField)
                 return runtimeField.Name;

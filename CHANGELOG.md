@@ -136,6 +136,18 @@ changes from Foundatio.Parsers.
   and sort building is 4-11× faster with a fraction of the allocations. Benchmarks against Foundatio.Parsers are
   in `benchmarks/`.
 
+### Changed since 0.1.0 (breaking)
+
+- The default operator is **AND** instead of OR, so `a b` requires both terms. Set
+  `DefaultOperator = BooleanOperator.Or` to keep the old behavior.
+- Entity Framework: `name:john` compares for equality instead of `Contains`; write `name:*john*` to search within the
+  value. Terms without a field use `StartsWith` instead of `Contains`; set `DefaultSearchOperator` for the old behavior.
+- Elasticsearch: `IsGeoPointField` and `IsDateField` are replaced by mappings (`UseMappings`).
+- `QueryNodeVisitor` is now `QueryVisitor`, and visitors are synchronous.
+- The Entity Framework parser's `Validate` is now `ValidateQuery`, `TryBuildFilter` returns a `QueryResult` instead of
+  using an `out` parameter, `SetCustomFieldExpressionBuilder` is now `UseCustomFieldExpressionBuilder`, and
+  `EntityFieldInfo.IsFullTextIndexed` is now `IsFullTextSearch`.
+
 ### Removed (breaking)
 
 - `MultiTermNode` and split-on-whitespace parsing.
@@ -144,6 +156,10 @@ changes from Foundatio.Parsers.
 - The `QueryOperator` enum (use `BooleanOperator`).
 - `LuceneLexer` and `LuceneParser` are internal; use `LuceneQuery.Parse` and `LuceneQuery.Tokenize`.
 - The context extension methods (`SetFieldMap`, `GetValidationResult`, ...) in favor of context properties.
+- `ElasticsearchQueryBuilderVisitor`, `ExpressionBuilderVisitor`, `IElasticsearchQueryVisitorContext`, and
+  `IEntityFrameworkQueryVisitorContext`; use the parsers and their context classes.
+- The Entity Framework parser's `GetContext`, the `ToExpression<T>` helper, and `SetDateTimeParser` and
+  `SetDateOnlyParser`; dates follow the [date math](https://lucene.foundatio.dev/guide/date-math.html) rules.
 
 ### Infrastructure
 

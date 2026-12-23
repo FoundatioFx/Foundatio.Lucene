@@ -167,7 +167,7 @@ public class InvertQueryVisitor : IQueryVisitor
         if (NonInvertedFields.Count == 0 || HasFieldlessLeaf(node, insideField: false))
             return false;
 
-        var fields = node.GetReferencedFields();
+        var fields = node.GetReferencedFields(includeSpecialFields: true);
         return fields.Count > 0 && fields.All(NonInvertedFields.Contains);
     }
 

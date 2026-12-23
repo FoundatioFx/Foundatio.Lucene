@@ -98,6 +98,31 @@ internal static class ExpressionHelpers
         return Expression.OrElse(left, right);
     }
 
+    /// <summary>
+    /// Combines predicates with AND, or returns null when there are none.
+    /// </summary>
+    public static Expression? AllOf(List<Expression> predicates) => Combine(predicates, 0, predicates.Count, AndAlso);
+
+    /// <summary>
+    /// Combines predicates with OR, or returns null when there are none.
+    /// </summary>
+    public static Expression? AnyOf(List<Expression> predicates) => Combine(predicates, 0, predicates.Count, OrElse);
+
+    /// <summary>
+    /// Builds a balanced tree. EF Core walks expressions recursively, so a chain as deep as the number of clauses would
+    /// overflow the stack for long queries.
+    /// </summary>
+    private static Expression? Combine(List<Expression> predicates, int start, int count, Func<Expression?, Expression, Expression> combine)
+    {
+        if (count == 0)
+            return null;
+        if (count == 1)
+            return predicates[start];
+
+        int half = (count + 1) / 2;
+        return combine(Combine(predicates, start, half, combine), Combine(predicates, start + half, count - half, combine)!);
+    }
+
     public static Expression Not(Expression expression)
     {
         if (IsTrue(expression))
@@ -179,8 +204,8 @@ internal static class ExpressionHelpers
 
         protected override Expression VisitBinary(BinaryExpression node)
         {
-            if (node.NodeType is not (ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual or ExpressionType.LessThan or ExpressionType.LessThanOrEqual))
-                return base.VisitBinary(node);
+            if (!IsRelational(node))
+                return GetGuardedComparison(node) is null ? base.VisitBinary(node) : node;
 
             Expression result = node;
             foreach (var operand in (ReadOnlySpan<Expression>)[node.Right, node.Left])
@@ -193,6 +218,24 @@ internal static class ExpressionHelpers
         }
 
         protected override Expression VisitLambda<T>(Expression<T> node) => node;
+
+        private static bool IsRelational(BinaryExpression node)
+        {
+            return node.NodeType is ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual or ExpressionType.LessThan or ExpressionType.LessThanOrEqual;
+        }
+
+        /// <summary>
+        /// Returns the comparison when <paramref name="expression"/> already has the guard added by
+        /// <see cref="VisitBinary"/>, so nested negations don't add it again.
+        /// </summary>
+        private static BinaryExpression? GetGuardedComparison(Expression expression)
+        {
+            if (expression is not BinaryExpression { NodeType: ExpressionType.AndAlso, Left: BinaryExpression { NodeType: ExpressionType.NotEqual, Left: var source } } guard)
+                return null;
+
+            var comparison = guard.Right is BinaryExpression right && IsRelational(right) ? right : GetGuardedComparison(guard.Right);
+            return comparison is not null && (source == GetNullableSource(comparison.Left) || source == GetNullableSource(comparison.Right)) ? comparison : null;
+        }
 
         private static Expression? GetNullableSource(Expression expression)
         {

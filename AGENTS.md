@@ -29,7 +29,7 @@ Design principles: **visitor-based extensibility**, **testable**, **Lucene/Elast
 ```text
 Query String → LuceneLexer (tokens) → LuceneParser (AST)
              → [async resolution phase: include/field resolvers, provider lookups such as ES mappings]
-             → visitor pipeline (IncludeVisitor@0 → FieldResolverQueryVisitor@10 → ValidationVisitor@30 → custom)
+             → visitor pipeline (IncludeVisitor@0 → custom visitors (default @0) → FieldResolverQueryVisitor@10 → ValidationVisitor@30)
              → provider builder (Elasticsearch Query DSL / EF LINQ expression / query string)
 ```
 
@@ -130,7 +130,7 @@ docs                                    # VitePress documentation site
 - **CancellationToken**: Last parameter, defaulted to `default` in public APIs
 - **Extension methods**: Place in `Extensions/` directory, use descriptive class names (e.g., `QueryNodeExtensions`)
 - **Logging**: Use structured logging with `ILogger`, log at appropriate levels
-- **Exceptions**: Throw `QueryParseException` for parse errors with position info. Use `ArgumentException.ThrowIfNullOrEmpty(parameter)` for validation. Throw `ArgumentNullException`, `ArgumentException`, `InvalidOperationException` with clear messages for general validation and operation errors.
+- **Exceptions**: Throw `QueryParseException` for parse errors with position info; the providers' build methods report syntax errors and invalid queries as `QueryValidationException`. Use `ArgumentException.ThrowIfNullOrEmpty(parameter)` for validation. Throw `ArgumentNullException`, `ArgumentException`, `InvalidOperationException` with clear messages for general validation and operation errors.
 
 ### Visitor Pattern (Critical for Extensions)
 

@@ -304,8 +304,9 @@ internal static class ElasticsearchAggregationBuilder
         {
             try
             {
+                // Elasticsearch doesn't accept fractional durations such as 1.5h.
                 duration = value;
-                return true;
+                return !value.Contains('.');
             }
             catch (ArgumentException)
             {
@@ -358,7 +359,7 @@ internal static class ElasticsearchAggregationBuilder
             var terms = new TermsAggregation
             {
                 Field = field,
-                Size = ReadInt(expression, expression.ProximityText, "size"),
+                Size = ReadInt(expression, expression.ProximityText, "size", minimum: 1),
                 MinDocCount = ReadInt(expression, expression.BoostText, "minimum document count")
             };
 
@@ -404,7 +405,7 @@ internal static class ElasticsearchAggregationBuilder
 
         private Aggregation CreateTopHits(AggregationExpression expression)
         {
-            var topHits = new TopHitsAggregation { Size = ReadInt(expression, expression.ProximityText, "size") };
+            var topHits = new TopHitsAggregation { Size = ReadInt(expression, expression.ProximityText, "size", minimum: 1) };
             var includes = expression.GetModifiers("include").Select(m => m.Value).ToList();
             var excludes = expression.GetModifiers("exclude").Select(m => m.Value).ToList();
             if (includes.Count > 0 || excludes.Count > 0)
@@ -448,15 +449,15 @@ internal static class ElasticsearchAggregationBuilder
             return null;
         }
 
-        private int? ReadInt(AggregationExpression expression, string? text, string description)
+        private int? ReadInt(AggregationExpression expression, string? text, string description, int minimum = 0)
         {
             if (string.IsNullOrEmpty(text))
                 return null;
 
-            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) && value >= 0)
+            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) && value >= minimum)
                 return value;
 
-            _result.AddError($"Invalid {description} '{text}' for aggregation {expression.Name}; expected a non-negative integer.", expression.Position);
+            _result.AddError($"Invalid {description} '{text}' for aggregation {expression.Name}; expected {(minimum == 0 ? "a non-negative" : "a positive")} integer.", expression.Position);
             return null;
         }
 

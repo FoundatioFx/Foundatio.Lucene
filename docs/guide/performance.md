@@ -16,7 +16,7 @@ The benchmarks in `benchmarks/` run identical scenarios (`benchmarks/Shared/Benc
 | Parse `status:open` | 5.5 µs / 26.0 KB | 0.13 µs / 0.7 KB | 43× |
 | Parse a typical query | 29.3 µs / 160.6 KB | 0.81 µs / 3.2 KB | 36× |
 | Parse a complex query | 60.4 µs / 282.8 KB | 1.36 µs / 5.3 KB | 45× |
-| Query to text (complex) | 1,382 µs / 10.1 MB | 0.29 µs / 0.3 KB | 4,800× |
+| Query to text (complex) | 0.70 µs / 6.1 KB | 0.31 µs / 0.3 KB | 2× |
 | Elasticsearch query, simple | 6.3 µs / 33 KB | 0.86 µs / 4.7 KB | 7× |
 | Elasticsearch query, typical | 35.8 µs / 184 KB | 4.6 µs / 19 KB | 8× |
 | Elasticsearch query, complex | 61.2 µs / 315 KB | 6.1 µs / 26 KB | 10× |

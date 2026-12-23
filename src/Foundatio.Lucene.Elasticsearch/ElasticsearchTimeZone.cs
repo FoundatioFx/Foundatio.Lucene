@@ -9,7 +9,7 @@ namespace Foundatio.Lucene.Elasticsearch;
 /// </summary>
 internal static partial class ElasticsearchTimeZone
 {
-    [GeneratedRegex(@"^(?<sign>[+-]?)(?<amount>\d{1,4})(?<unit>[smhd])$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<sign>[+-]?)(?<amount>[0-9]{1,4})(?<unit>[smhd])$", RegexOptions.CultureInvariant)]
     private static partial Regex TimeUnitRegex();
 
     public static string? Normalize(string? timeZone)

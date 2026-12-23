@@ -177,4 +177,60 @@ public class GeoQueryTests
         }
     }
 
+    [Theory]
+    [InlineData("geo:91,0")]
+    [InlineData("geo:\"0,181\"~5km")]
+    [InlineData("geo:51.5,-0.12~0km")]
+    [InlineData("geo:51.5,-0.12~5parsecs")]
+    [InlineData("geo:[91,0 TO 50.0,1.0]")]
+    [InlineData("geo:gcp*")]
+    [InlineData("geo:g?p")]
+    public void BuildQuery_WithInvalidGeoValue_ThrowsValidationException(string query)
+    {
+        var parser = TestMapping.CreateScoringParser();
+
+        Assert.Throws<QueryValidationException>(() => parser.BuildQuery(query));
+    }
+
+    [Fact]
+    public void BuildQuery_WithBoostedBoundingBox_KeepsBoost()
+    {
+        var parser = TestMapping.CreateScoringParser();
+
+        var result = parser.BuildQuery("geo:[51.5,-0.12 TO 50.0,1.0]^2");
+
+        ElasticAssert.Json("{'geo_bounding_box':{'boost':2,'geo':{'bottom_right':'50.0,1.0','top_left':'51.5,-0.12'}}}", result);
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithMalformedIncludeAndGeoResolver_ReportsIncludeWithoutResolvingItsLocations()
+    {
+        // Arrange
+        var requested = new ConcurrentBag<string>();
+        var parser = TestMapping.CreateScoringParser(c =>
+        {
+            c.Includes = new Dictionary<string, string> { ["broken"] = "geo:somewhere AND (" };
+            c.GeoLocationResolver = (text, _, _) =>
+            {
+                requested.Add(text);
+                return ValueTask.FromResult<string?>("51.5,-0.12");
+            };
+        });
+
+        // Act
+        await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("@include:broken", cancellationToken: TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Empty(requested);
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithGeoResolverTimeout_ThrowsValidationException()
+    {
+        var parser = TestMapping.CreateParser(c => c.GeoLocationResolver = (_, _, _) => throw new TaskCanceledException("lookup timed out"));
+
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("geo:somewhere", cancellationToken: TestContext.Current.CancellationToken).AsTask());
+
+        Assert.Contains("lookup timed out", exception.Message);
+    }
 }

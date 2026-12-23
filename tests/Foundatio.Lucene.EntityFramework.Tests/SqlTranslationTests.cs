@@ -53,6 +53,39 @@ public partial class SqlTranslationTests : IDisposable
         Assert.Equal(expected.ToSql(), sql);
     }
 
+#if NET10_0_OR_GREATER
+    [Theory]
+    [InlineData("_exists_:detail.number", "IS NOT NULL")]
+    [InlineData("_missing_:detail.number", "IS NULL")]
+    [InlineData("detail.number:[* TO *]", "IS NOT NULL")]
+    public void BuildFilter_WithOptionalComplexProperty_ChecksItsExistence(string query, string condition)
+    {
+        using var db = new OptionalComplexContext(new DbContextOptionsBuilder<OptionalComplexContext>()
+            .UseSqlServer("Server=localhost;Database=offline;Integrated Security=true;TrustServerCertificate=true")
+            .Options);
+
+        string sql = db.Records.Where(query, _parser).ToSql();
+
+        Assert.Contains($"[Detail_Number] {condition}", sql);
+    }
+
+    private sealed class OptionalComplexContext(DbContextOptions<OptionalComplexContext> options) : DbContext(options)
+    {
+        public DbSet<OptionalComplexRecord> Records => Set<OptionalComplexRecord>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<OptionalComplexRecord>().ComplexProperty(e => e.Detail);
+        }
+    }
+
+    private sealed class OptionalComplexRecord
+    {
+        public int Id { get; set; }
+        public ComplexDetail? Detail { get; set; }
+    }
+#endif
+
     private sealed class RequiredComplexContext(DbContextOptions<RequiredComplexContext> options) : DbContext(options)
     {
         public DbSet<ComplexRecord> Records => Set<ComplexRecord>();

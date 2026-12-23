@@ -721,6 +721,8 @@ override Foundatio.Lucene.Visitors.FieldResolverQueryVisitor.Visit(Foundatio.Luc
 override Foundatio.Lucene.Visitors.FieldResolverQueryVisitor.Visit(Foundatio.Lucene.Ast.FieldQueryNode! node, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> Foundatio.Lucene.Ast.QueryNode!
 override Foundatio.Lucene.Visitors.FieldResolverQueryVisitor.Visit(Foundatio.Lucene.Ast.MissingNode! node, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> Foundatio.Lucene.Ast.QueryNode!
 override Foundatio.Lucene.Visitors.IncludeVisitor.Visit(Foundatio.Lucene.Ast.FieldQueryNode! node, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> Foundatio.Lucene.Ast.QueryNode!
+override Foundatio.Lucene.Visitors.IncludeVisitor.Visit(Foundatio.Lucene.Ast.GroupNode! node, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> Foundatio.Lucene.Ast.QueryNode!
+override Foundatio.Lucene.Visitors.IncludeVisitor.Visit(Foundatio.Lucene.Ast.QueryDocument! node, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> Foundatio.Lucene.Ast.QueryNode!
 override Foundatio.Lucene.Visitors.ValidationVisitor.Accept(Foundatio.Lucene.Ast.QueryNode! node, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> Foundatio.Lucene.Ast.QueryNode!
 override Foundatio.Lucene.Visitors.ValidationVisitor.Visit(Foundatio.Lucene.Ast.ExistsNode! node, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> Foundatio.Lucene.Ast.QueryNode!
 override Foundatio.Lucene.Visitors.ValidationVisitor.Visit(Foundatio.Lucene.Ast.FieldQueryNode! node, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> Foundatio.Lucene.Ast.QueryNode!

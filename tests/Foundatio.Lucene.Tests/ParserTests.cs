@@ -421,6 +421,115 @@ public class ParserTests
         Assert.Equal(andDocument.ToDebugString(), orDocument.ToDebugString());
     }
 
+    [Theory]
+    [InlineData(BooleanOperator.And)]
+    [InlineData(BooleanOperator.Or)]
+    public void RoundTrip_RandomTrees_PreservesMeaning(BooleanOperator defaultOperator)
+    {
+        var random = new Random(42);
+        var options = new LuceneParserOptions { DefaultOperator = defaultOperator };
+        for (int i = 0; i < 5000; i++)
+        {
+            // Arrange
+            var tree = CreateRandomTree(random, depth: 3);
+
+            // Act
+            string text = QueryStringBuilder.ToQueryString(tree, defaultOperator);
+            var result = LuceneQuery.Parse(text, options);
+
+            // Assert
+            Assert.True(result.IsSuccess, $"{text}: {string.Join("; ", result.Errors)}");
+            for (int assignment = 0; assignment < 16; assignment++)
+                Assert.True(Matches(tree, assignment) == Matches(result.Document.Query!, assignment), $"{tree.ToDebugString()} became {text} for {assignment}");
+        }
+    }
+
+    private static QueryNode CreateRandomTree(Random random, int depth)
+    {
+        int kind = depth == 0 ? 0 : random.Next(5);
+        switch (kind)
+        {
+            case 0 or 1:
+                return new TermNode { Term = ((char)('a' + random.Next(4))).ToString() };
+            case 2:
+                return new NotNode { Query = CreateRandomTree(random, depth - 1) };
+            default:
+                bool isAndLevel = random.Next(2) == 0;
+                var node = new BooleanQueryNode();
+                for (int i = random.Next(1, 4); i > 0; i--)
+                {
+                    var occur = random.Next(3) switch { 0 => Occur.MustNot, 1 when !isAndLevel => Occur.Should, _ => Occur.Must };
+                    var modifier = occur switch
+                    {
+                        Occur.MustNot => (ClauseModifier[])[ClauseModifier.None, ClauseModifier.Minus, ClauseModifier.Not, ClauseModifier.Bang],
+                        Occur.Must => [ClauseModifier.None, ClauseModifier.Plus],
+                        _ => [ClauseModifier.None]
+                    };
+                    node.Clauses.Add(new BooleanClause(CreateRandomTree(random, depth - 1), occur)
+                    {
+                        Modifier = modifier[random.Next(modifier.Length)],
+                        Operator = random.Next(2) == 0 ? BooleanOperator.Implicit : BooleanOperator.Or
+                    });
+                }
+
+                return node;
+        }
+    }
+
+    private static bool Matches(QueryNode node, int assignment)
+    {
+        switch (node)
+        {
+            case TermNode term:
+                return (assignment & 1 << term.Term[0] - 'a') != 0;
+            case NotNode not:
+                return !Matches(not.Query!, assignment);
+            case GroupNode group:
+                return Matches(group.Query!, assignment);
+            case BooleanQueryNode boolean:
+                var required = boolean.Clauses.Where(c => c.Occur != Occur.Should).ToList();
+                var optional = boolean.Clauses.Where(c => c.Occur == Occur.Should).ToList();
+                return required.All(c => Matches(c.Query!, assignment) == (c.Occur == Occur.Must))
+                    && (required.Any(c => c.Occur == Occur.Must) || optional.Count == 0 || optional.Any(c => Matches(c.Query!, assignment)));
+            default:
+                throw new NotSupportedException(node.GetType().Name);
+        }
+    }
+
+    [Theory]
+    [InlineData("title:*^2", 7)]
+    [InlineData("*:*^2", 3)]
+    [InlineData("title:*~", 7)]
+    public void Parse_ModifierOnStar_ReportsUnsupportedModifier(string query, int position)
+    {
+        var error = Assert.Single(LuceneQuery.Parse(query).Errors);
+
+        Assert.Contains("is not supported on this kind of query", error.Message);
+        Assert.Equal(position, error.Position);
+    }
+
+    [Theory]
+    [InlineData("\\AND:x")]
+    [InlineData("\\NOT:x")]
+    public void RoundTrip_OperatorAsFieldName_KeepsField(string query)
+    {
+        var document = LuceneQuery.Parse(query).GetDocumentOrThrow();
+
+        Assert.Equal(query, QueryStringBuilder.ToQueryString(document));
+    }
+
+    [Fact]
+    public void Parse_ManyUnmatchedParentheses_KeepsTreeShallow()
+    {
+        // Act
+        var result = LuceneQuery.Parse(string.Concat(Enumerable.Repeat("a) ", 20_000)));
+
+        // Assert
+        Assert.False(result.IsSuccess);
+        Assert.Equal(20_000, Assert.IsType<BooleanQueryNode>(result.Document.Query).Clauses.Count);
+        Assert.Empty(result.Document.GetReferencedFields());
+    }
+
     [Fact]
     public void Parse_RandomInput_NeverThrowsAndRoundTripsWhenValid()
     {

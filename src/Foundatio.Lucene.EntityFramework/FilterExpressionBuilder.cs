@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Security;
 using Foundatio.Lucene.Ast;
 using Foundatio.Lucene.Extensions;
 using Foundatio.Lucene.Visitors;
@@ -61,7 +62,7 @@ internal sealed class FilterExpressionBuilder
                 return VisitField(field);
             case MatchAllNode when scope is { } fieldScope:
                 // In a field group (name:(*)) a bare * means the field exists, as in Lucene.
-                return BuildExists(node, fieldScope, missing: false);
+                return BuildExists(new ExistsNode { Field = fieldScope.Field, StartPosition = node.StartPosition, EndPosition = node.EndPosition }, fieldScope, missing: false);
             case MatchAllNode:
                 return ExpressionHelpers.True;
             case ExistsNode exists:
@@ -79,8 +80,8 @@ internal sealed class FilterExpressionBuilder
 
     private Expression? VisitBoolean(BooleanQueryNode node, FieldScope? scope)
     {
-        Expression? must = null;
-        Expression? should = null;
+        var must = new List<Expression>(node.Clauses.Count);
+        var should = new List<Expression>();
         bool hasMust = false;
         bool failed = false;
 
@@ -100,13 +101,13 @@ internal sealed class FilterExpressionBuilder
             {
                 case Occur.Must:
                     hasMust = true;
-                    must = ExpressionHelpers.AndAlso(must, expression);
+                    must.Add(expression);
                     break;
                 case Occur.MustNot:
-                    must = ExpressionHelpers.AndAlso(must, ExpressionHelpers.Not(expression));
+                    must.Add(ExpressionHelpers.Not(expression));
                     break;
                 default:
-                    should = ExpressionHelpers.OrElse(should, expression);
+                    should.Add(expression);
                     break;
             }
         }
@@ -114,10 +115,10 @@ internal sealed class FilterExpressionBuilder
         if (failed)
             return null;
 
-        if (!hasMust && should is not null)
-            must = ExpressionHelpers.AndAlso(must, should);
+        if (!hasMust && ExpressionHelpers.AnyOf(should) is { } any)
+            must.Add(any);
 
-        return must ?? ExpressionHelpers.True;
+        return ExpressionHelpers.AllOf(must) ?? ExpressionHelpers.True;
     }
 
     private Expression? VisitField(FieldQueryNode node)
@@ -166,10 +167,10 @@ internal sealed class FilterExpressionBuilder
         switch (node)
         {
             case TermNode { IsFuzzy: true } term:
-                Fail(term, $"Fuzzy queries ({term.Term}~) are not supported by the Entity Framework provider.", QueryErrorCode.UnsupportedQueryType);
+                Fail(term, $"Fuzzy queries ({QueryStringBuilder.ToQueryString(term)}) are not supported by the Entity Framework provider.", QueryErrorCode.UnsupportedQueryType);
                 return false;
             case PhraseNode { ProximityText: not null } phrase:
-                Fail(phrase, $"Proximity queries (\"{phrase.Phrase}\"~) are not supported by the Entity Framework provider.", QueryErrorCode.UnsupportedQueryType);
+                Fail(phrase, $"Proximity queries ({QueryStringBuilder.ToQueryString(phrase)}) are not supported by the Entity Framework provider.", QueryErrorCode.UnsupportedQueryType);
                 return false;
             case RangeNode { ProximityText: not null } range:
                 Fail(range, "Proximity (~) is not supported on range queries by the Entity Framework provider.", QueryErrorCode.UnsupportedQueryType);
@@ -197,9 +198,7 @@ internal sealed class FilterExpressionBuilder
             return Fail(node, $"Terms without a field ({QueryStringBuilder.ToQueryString(node)}) require default fields to be configured.", QueryErrorCode.UnresolvedField);
 
         int errors = Result.ValidationErrors.Count;
-        Expression? result = null;
-        bool matched = false;
-
+        var predicates = new List<Expression>(defaultFields.Length);
         foreach (string defaultField in defaultFields)
         {
             FieldResolverQueryVisitor.TryResolveField(defaultField, Context, out string resolved);
@@ -207,20 +206,17 @@ internal sealed class FilterExpressionBuilder
                 continue;
 
             var predicate = BuildFieldPredicate(info, node, Context.DefaultSearchOperator, lenient: true);
-            if (predicate is null)
-                continue;
-
-            matched = true;
-            result = ExpressionHelpers.OrElse(result, predicate);
+            if (predicate is not null)
+                predicates.Add(predicate);
         }
 
         if (Result.ValidationErrors.Count > errors)
             return null;
 
-        if (!matched)
+        if (predicates.Count == 0)
             return Fail(node, $"The query ({QueryStringBuilder.ToQueryString(node)}) is not valid for any of the default fields ({string.Join(", ", defaultFields)}).", QueryErrorCode.TypeConversionError);
 
-        return result;
+        return ExpressionHelpers.AnyOf(predicates);
     }
 
     private bool TryGetField(FieldScope scope, QueryNode node, [NotNullWhen(true)] out EntityFieldInfo? field)
@@ -276,7 +272,8 @@ internal sealed class FilterExpressionBuilder
         if (!segment.IsCollection)
         {
             var predicate = BuildPath(chain, index + 1, member, buildAtDeclaringInstance, requiresReferenceExistence);
-            return predicate is not null && segment.IsNavigation && requiresReferenceExistence?.Invoke() == true
+            bool isOptional = segment.IsNavigation || segment.Metadata is IComplexProperty { IsNullable: true };
+            return predicate is not null && isOptional && requiresReferenceExistence?.Invoke() == true
                 ? ExpressionHelpers.AndAlso(Exists(member), predicate)
                 : predicate;
         }
@@ -385,8 +382,6 @@ internal sealed class FilterExpressionBuilder
             PhraseNode phrase => BuildEquals(member, type, field, phrase.Phrase, node, searchOperator, lenient),
             RangeNode range => BuildRange(member, type, field, range, lenient),
             RegexNode regex => BuildRegex(member, type, field, regex, lenient),
-            ExistsNode => Exists(member),
-            MissingNode => ExpressionHelpers.Not(Exists(member)),
             _ => Fail(node, $"Query node type {node.GetType().Name} is not supported by the Entity Framework provider.", QueryErrorCode.UnsupportedQueryType)
         };
     }
@@ -426,7 +421,7 @@ internal sealed class FilterExpressionBuilder
         if (term.Tokens is null)
             return BuildStringValue(member, field, text, term.Operator, node);
 
-        Expression? result = null;
+        var predicates = new List<Expression>(term.Tokens.Count);
         foreach (string token in term.Tokens)
         {
             if (string.IsNullOrWhiteSpace(token))
@@ -436,10 +431,10 @@ internal sealed class FilterExpressionBuilder
             if (predicate is null)
                 return null;
 
-            result = ExpressionHelpers.OrElse(result, predicate);
+            predicates.Add(predicate);
         }
 
-        return result ?? ExpressionHelpers.False;
+        return ExpressionHelpers.AnyOf(predicates) ?? ExpressionHelpers.False;
     }
 
     private Expression? BuildStringValue(Expression member, EntityFieldInfo field, string text, SearchOperator op, QueryNode node)
@@ -468,7 +463,7 @@ internal sealed class FilterExpressionBuilder
     private Expression? BuildWildcard(Expression member, Type type, EntityFieldInfo field, TermNode term, bool lenient)
     {
         if (type != typeof(string))
-            return Fail(lenient, term, $"Wildcard queries ({term.Term}) require a string field; field ({field.FullName}) is {Describe(type)}.", QueryErrorCode.UnsupportedQueryType);
+            return Fail(lenient, term, $"Wildcard queries ({QueryStringBuilder.ToQueryString(term)}) require a string field; field ({field.FullName}) is {Describe(type)}.", QueryErrorCode.UnsupportedQueryType);
 
         var pattern = term.IsPrefix ? new WildcardPattern(WildcardKind.Prefix, term.UnescapedTerm) : LikePattern.Analyze(term.Term);
         switch (pattern.Kind)
@@ -491,8 +486,9 @@ internal sealed class FilterExpressionBuilder
 
         var builder = Context.Configuration.RegexExpressionBuilder!;
         var expression = builder(member, QueryParameter.Create(regex.Pattern, typeof(string)));
+        // A null never matches, also when the predicate is negated (SQL would drop the row instead).
         return expression.Type == typeof(bool)
-            ? expression
+            ? ExpressionHelpers.AndAlso(Exists(member), expression)
             : Fail(regex, "The regular expression builder must return a boolean predicate.", QueryErrorCode.ExpressionBuildError);
     }
 
@@ -660,7 +656,7 @@ internal sealed class FilterExpressionBuilder
     {
         var type = Nullable.GetUnderlyingType(memberType) ?? memberType;
         if (type == typeof(DateTimeOffset))
-            return QueryParameter.Create(value, memberType);
+            return QueryParameter.Create(value.ToUniversalTime(), memberType);
 
         var storageZone = Context.Configuration.DateTimeStorageTimeZone;
         var stored = storageZone == TimeZoneInfo.Utc
@@ -693,7 +689,7 @@ internal sealed class FilterExpressionBuilder
             timeZone = TimeZoneInfo.FindSystemTimeZoneById(id);
             return true;
         }
-        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException)
+        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException or SecurityException)
         {
             timeZone = TimeZoneInfo.Utc;
             return false;

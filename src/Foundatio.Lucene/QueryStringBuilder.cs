@@ -149,16 +149,17 @@ public sealed class QueryStringBuilder
         {
             var clause = clauses[i];
             if (i > 0)
-                AppendOperator(clause, isAndLevel);
+                AppendOperator(clause, isAndLevel, isExplicit: clause.Query is NotNode || clauses[i - 1].Query is NotNode);
 
             AppendClause(clause, isAndLevel);
         }
     }
 
-    private void AppendOperator(BooleanClause clause, bool isAndLevel)
+    private void AppendOperator(BooleanClause clause, bool isAndLevel, bool isExplicit)
     {
         var levelOperator = isAndLevel ? BooleanOperator.And : BooleanOperator.Or;
-        if (clause.Operator == BooleanOperator.Implicit && _defaultOperator == levelOperator)
+        // An optional NOT clause is only read back as optional next to a written OR.
+        if (!isExplicit && clause.Operator == BooleanOperator.Implicit && _defaultOperator == levelOperator)
             _builder.Append(' ');
         else
             _builder.Append(isAndLevel ? " AND " : " OR ");
@@ -172,18 +173,20 @@ public sealed class QueryStringBuilder
                 _builder.Append('+');
                 break;
             case Occur.MustNot:
+                // On an OR level NOT and ! mean "or not", so only - keeps the clause prohibited.
                 _builder.Append(clause.Modifier switch
                 {
-                    ClauseModifier.Not => "NOT ",
-                    ClauseModifier.Bang => "!",
+                    ClauseModifier.Not when isAndLevel => "NOT ",
+                    ClauseModifier.Bang when isAndLevel => "!",
                     _ => "-"
                 });
                 break;
         }
 
-        // An OR level nested directly inside an AND level (or under a prefix) needs parentheses to keep its meaning.
+        // An OR level nested directly inside an AND level (or under a prefix) needs parentheses to keep its meaning,
+        // as does a single clause, whose prefix would otherwise apply to the outer level.
         bool hasPrefix = clause.Occur == Occur.MustNot || clause.Occur == Occur.Must && (!isAndLevel || clause.Modifier == ClauseModifier.Plus);
-        if (clause.Query is BooleanQueryNode child && (isAndLevel || hasPrefix || !IsAndLevel(child)))
+        if (clause.Query is BooleanQueryNode child && (isAndLevel || hasPrefix || child.Clauses.Count == 1 || !IsAndLevel(child)))
         {
             _builder.Append('(');
             AppendBoolean(child);
@@ -302,6 +305,9 @@ public sealed class QueryStringBuilder
 
     private void AppendFieldName(string field)
     {
+        if (QueryText.IsOperator(field))
+            _builder.Append('\\');
+
         for (int i = 0; i < field.Length; i++)
         {
             char c = field[i];

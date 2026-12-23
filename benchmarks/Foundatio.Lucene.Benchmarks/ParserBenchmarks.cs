@@ -15,7 +15,6 @@ namespace Foundatio.Lucene.Benchmarks;
 public class ParserBenchmarks
 {
     private readonly FP.LuceneQueryParser _parsersParser = new();
-    private readonly GenerateQueryVisitor _parsersGenerator = new();
     private readonly QueryStringBuilder _builder = new();
     private QueryDocument _complexDocument = null!;
     private FP.Nodes.IQueryNode _parsersComplexNode = null!;
@@ -45,8 +44,9 @@ public class ParserBenchmarks
     [Benchmark, BenchmarkCategory("Parse complex")]
     public object Lucene_ParseComplex() => LuceneQuery.Parse(BenchmarkScenarios.ComplexQuery);
 
+    // GenerateQueryVisitor appends to one internal builder, so reusing it would measure the output of every earlier call.
     [Benchmark(Baseline = true), BenchmarkCategory("To query string")]
-    public Task<string> Parsers_ToQueryString() => _parsersGenerator.AcceptAsync(_parsersComplexNode, null!);
+    public Task<string> Parsers_ToQueryString() => new GenerateQueryVisitor().AcceptAsync(_parsersComplexNode, null!);
 
     [Benchmark, BenchmarkCategory("To query string")]
     public string Lucene_ToQueryString() => _builder.Build(_complexDocument);

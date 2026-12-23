@@ -165,4 +165,16 @@ public class RangeQueryTests
 
         ElasticAssert.Json("{'range':{'dateAlias':{'gte':'2024-01-01||/d','time_zone':'America/Chicago'}}}", result);
     }
+
+    [Theory]
+    [InlineData("[1 TO 5]", "{'range':{'number':{'gte':'1','lte':'5'}}}")]
+    [InlineData("[a TO b]", "{'match_none':{}}")]
+    public void BuildQuery_WithRangeOverSeveralDefaultFields_SkipsFieldsThatCannotHoldTheBounds(string query, string expected)
+    {
+        var parser = TestMapping.CreateScoringParser(c => c.DefaultFields = ["number", "bool", "geo"]);
+
+        var result = parser.BuildQuery(query);
+
+        ElasticAssert.Json(expected, result);
+    }
 }

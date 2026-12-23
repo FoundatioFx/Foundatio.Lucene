@@ -114,7 +114,7 @@ public static class SortExpression
         {
             case null:
                 break;
-            case GroupNode group:
+            case GroupNode { BoostText: null } group:
                 Collect(group.Query, direction, fields, result);
                 break;
             case BooleanQueryNode boolean:
@@ -143,10 +143,10 @@ public static class SortExpression
             case TermNode { IsPrefix: false, IsWildcard: false, IsFuzzy: false, BoostText: null } term:
                 Add(term.UnescapedTerm, direction, term, fields);
                 break;
-            case PhraseNode { ProximityText: null, BoostText: null } phrase:
+            case PhraseNode { ProximityText: null, BoostText: null, Phrase.Length: > 0 } phrase:
                 Add(phrase.Phrase, direction, phrase, fields);
                 break;
-            case FieldQueryNode { Query: TermNode { IsPrefix: false, IsWildcard: false } value } field
+            case FieldQueryNode { Query: TermNode { IsPrefix: false, IsWildcard: false, IsFuzzy: false, BoostText: null } value } field
                 when value.UnescapedTerm.Equals("asc", StringComparison.OrdinalIgnoreCase) || value.UnescapedTerm.Equals("desc", StringComparison.OrdinalIgnoreCase):
                 Add(field.Field, value.UnescapedTerm.Equals("desc", StringComparison.OrdinalIgnoreCase) ? SortDirection.Descending : SortDirection.Ascending, field, fields);
                 break;

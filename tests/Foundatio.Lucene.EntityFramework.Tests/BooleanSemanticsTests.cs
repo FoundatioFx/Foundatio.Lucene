@@ -1,4 +1,5 @@
 using Foundatio.Lucene.Ast;
+using Microsoft.EntityFrameworkCore;
 
 namespace Foundatio.Lucene.EntityFramework.Tests;
 
@@ -86,5 +87,41 @@ public class BooleanSemanticsTests : IDisposable
         Assert.Contains("e.A", filter.ToString());
         Assert.DoesNotContain("e.B", filter.ToString());
         Assert.DoesNotContain("e.C", filter.ToString());
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData(" OR ")]
+    public void BuildFilter_WithThousandsOfClauses_StaysShallowEnoughToTranslate(string separator)
+    {
+        // Arrange
+        using var db = SampleData.CreateOfflineSqlServer();
+        var parser = new EntityFrameworkQueryParser(c => c.SetDefaultFields("Name"));
+        string query = string.Join(separator, Enumerable.Range(0, 5000).Select(i => $"n{i}"));
+        string? sql = null;
+
+        // Act
+        var thread = new Thread(() => sql = db.Employees.Where(query, parser).ToQueryString(), 1024 * 1024);
+        thread.Start();
+        thread.Join();
+
+        // Assert
+        Assert.Contains("n4999", sql);
+    }
+
+    [Fact]
+    public void BuildFilter_WithNestedNegations_GuardsEachComparisonOnce()
+    {
+        // Arrange
+        using var db = SampleData.CreateOfflineSqlServer();
+        string query = "manager.age:[1 TO 5]";
+        for (int i = 0; i < 20; i++)
+            query = $"id:1 AND NOT ({query})";
+
+        // Act
+        string filter = new EntityFrameworkQueryParser().BuildFilter<Employee>(query, new EntityFrameworkQueryOptions { Model = db.Model }).ToString();
+
+        // Assert
+        Assert.Equal(2, filter.Split("!= null").Length - 1);
     }
 }

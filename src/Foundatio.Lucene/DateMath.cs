@@ -25,10 +25,10 @@ namespace Foundatio.Lucene;
 public static class DateMath
 {
     private static readonly Regex ExpressionRegex = new(
-        @"^(?:(?<now>now)|(?<y>\d{4})(?:-?(?<mo>\d{2})(?:-?(?<d>\d{2}))?)?(?:[T ](?<h>\d{1,2})(?::?(?<mi>\d{2})(?::?(?<s>\d{2})(?:[.,](?<f>\d{1,9}))?)?)?)?(?<off>Z|[+-]\d{2}(?::?\d{2})?)?)(?:\|\|)?(?<ops>(?:[+-]\d{0,9}[yMwdhHms]|/[yMwdhHms])*)$",
+        @"^(?:(?<now>now)|(?<y>[0-9]{4})(?:-?(?<mo>[0-9]{2})(?:-?(?<d>[0-9]{2}))?)?(?:[T ](?<h>[0-9]{1,2})(?::?(?<mi>[0-9]{2})(?::?(?<s>[0-9]{2})(?:[.,](?<f>[0-9]{1,9}))?)?)?)?(?<off>Z|[+-][0-9]{2}(?::?[0-9]{2})?)?)(?:\|\|)?(?<ops>(?:[+-][0-9]{0,9}[yMwdhHms]|/[yMwdhHms])*)$",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, TimeSpan.FromMilliseconds(100));
 
-    private static readonly Regex OperationRegex = new(@"([+\-/])(\d{0,9})([yMwdhHms])", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex OperationRegex = new(@"([+\-/])([0-9]{0,9})([yMwdhHms])", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private enum Precision
     {
@@ -310,7 +310,7 @@ public static class DateMath
     private static bool HasExplicitOffset(string expression)
     {
         return expression.EndsWith('Z') || expression.EndsWith("GMT", StringComparison.OrdinalIgnoreCase)
-            || Regex.IsMatch(expression, @"[+-]\d{2}:?\d{2}$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+            || Regex.IsMatch(expression, @"[0-9]:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?\s*(?:[AP]M)?\s*[+-][0-9]{2}:?[0-9]{2}$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
     }
 
     /// <summary>

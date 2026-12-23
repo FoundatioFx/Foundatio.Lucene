@@ -164,4 +164,20 @@ public class SortExpressionTests
         Assert.Throws<ArgumentNullException>(() => new SortField(null!));
         Assert.Throws<ArgumentException>(() => new SortField(""));
     }
+
+    [Theory]
+    [InlineData("\"\"")]
+    [InlineData("-\"\"")]
+    [InlineData("name:desc^2")]
+    [InlineData("name:asc~1")]
+    [InlineData("(a b)^2")]
+    public void Parse_EmptyNameOrUnsupportedModifier_AddsError(string sort)
+    {
+        var result = new QueryValidationResult();
+
+        var fields = SortExpression.Parse(sort, result);
+
+        Assert.Empty(fields);
+        Assert.Single(result.ValidationErrors);
+    }
 }

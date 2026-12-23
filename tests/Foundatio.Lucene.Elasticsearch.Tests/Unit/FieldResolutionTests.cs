@@ -551,4 +551,73 @@ public class FieldResolutionTests
         ElasticAssert.Json("{'term':{'keyword':{'value':'hello'}}}", result);
     }
 
+    [Theory]
+    [InlineData("_exists_:title", "{'exists':{'field':'title.keyword'}}")]
+    [InlineData("_missing_:title", "{'bool':{'must_not':{'exists':{'field':'title.keyword'}}}}")]
+    public void BuildQuery_WithExistsOnFieldMappedToItsSubField_ResolvesFieldOnce(string query, string expected)
+    {
+        // Arrange
+        var parser = new ElasticsearchQueryParser(c =>
+        {
+            c.UseScoring = true;
+            c.FieldMap = new FieldMap { { "title", "title.keyword" } };
+        });
+
+        // Act
+        var result = parser.BuildQuery(query);
+
+        // Assert
+        ElasticAssert.Json(expected, result);
+    }
+
+    [Theory]
+    [InlineData("_id:abc")]
+    [InlineData("_index:logs")]
+    public async Task BuildQueryAsync_WithMetadataFieldAndUnresolvedFieldsDisallowed_BuildsQueryWithoutReloading(string query)
+    {
+        // Arrange
+        int loads = 0;
+        using var resolver = new ElasticMappingResolver(() =>
+        {
+            Interlocked.Increment(ref loads);
+            return TestMapping.Create();
+        });
+        await resolver.EnsureLoadedAsync(TestContext.Current.CancellationToken);
+        var parser = new ElasticsearchQueryParser(c =>
+        {
+            c.UseScoring = true;
+            c.UseMappings(resolver);
+            c.ValidationOptions = new QueryValidationOptions { AllowUnresolvedFields = false };
+        });
+
+        // Act
+        var result = await parser.BuildQueryAsync(query, cancellationToken: TestContext.Current.CancellationToken);
+
+        // Assert
+        string[] parts = query.Split(':');
+        ElasticAssert.Json($"{{'term':{{'{parts[0]}':{{'value':'{parts[1]}'}}}}}}", result);
+        Assert.Equal(1, loads);
+    }
+
+    [Theory]
+    [InlineData("alias:x")]
+    [InlineData("_exists_:alias")]
+    public void BuildQuery_WithAliasOfRestrictedField_ThrowsValidationException(string query)
+    {
+        var options = new QueryValidationOptions();
+        options.RestrictedFields.Add("keyword");
+        var parser = TestMapping.CreateParser(c => c.ValidationOptions = options);
+
+        Assert.Throws<QueryValidationException>(() => parser.BuildQuery(query));
+    }
+
+    [Fact]
+    public async Task BuildQueryAsync_WithRuntimeFieldResolverTimeout_ThrowsValidationException()
+    {
+        var parser = TestMapping.CreateParser(c => c.RuntimeFieldResolver = (_, _, _) => throw new TaskCanceledException("lookup timed out"));
+
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(() => parser.BuildQueryAsync("custom:10", cancellationToken: TestContext.Current.CancellationToken).AsTask());
+
+        Assert.Contains("lookup timed out", exception.Message);
+    }
 }

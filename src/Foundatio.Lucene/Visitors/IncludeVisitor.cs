@@ -1,4 +1,5 @@
 using Foundatio.Lucene.Ast;
+using Foundatio.Lucene.Extensions;
 
 namespace Foundatio.Lucene.Visitors;
 
@@ -6,7 +7,9 @@ namespace Foundatio.Lucene.Visitors;
 /// Expands <c>@include:name</c> references with query text from <see cref="IQueryVisitorContext.Includes"/>.
 /// Each expansion is wrapped in a group so it keeps its meaning, and it takes the place of the reference, so a
 /// prefix such as <c>-@include:name</c> applies to the whole expansion. Includes may reference other includes;
-/// recursion, depth, and the total number of expansions are bounded by <see cref="QueryValidationOptions"/>.
+/// recursion, depth, and the total number of expansions are bounded by <see cref="QueryValidationOptions"/>, and the
+/// nesting depth of the expanded query by <see cref="LuceneParserOptions.MaxDepth"/>. Expanded nodes take the position
+/// of the reference in the query. Names match exactly when possible and otherwise ignoring case.
 /// In aggregation expressions only references outside of aggregations are expanded: inside an aggregation, such as
 /// <c>terms:(status @include:active)</c>, <c>@include</c> is an aggregation modifier.
 /// </summary>
@@ -30,6 +33,32 @@ public class IncludeVisitor : QueryVisitor
     public static IncludeVisitor Instance { get; } = new();
 
     /// <inheritdoc/>
+    protected override QueryNode Visit(QueryDocument node, IQueryVisitorContext context)
+    {
+        // Included text is only cached for one document, since a reused context can get different includes.
+        context.SetValue(StateKey, null);
+        return base.Visit(node, context);
+    }
+
+    /// <inheritdoc/>
+    protected override QueryNode Visit(GroupNode node, IQueryVisitorContext context)
+    {
+        var state = GetState(context);
+        if (state.Stack.Count > 0 && ExceedsMaxDepth(state, node, context))
+            return node;
+
+        state.GroupDepth++;
+        try
+        {
+            return base.Visit(node, context);
+        }
+        finally
+        {
+            state.GroupDepth--;
+        }
+    }
+
+    /// <inheritdoc/>
     protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
     {
         if (!IsInclude(node))
@@ -49,7 +78,8 @@ public class IncludeVisitor : QueryVisitor
 
         var state = GetState(context);
         var options = context.ValidationOptions ?? QueryValidationOptions.Default;
-        if (state.Stack.Contains(name))
+        var (key, parsed) = state.GetParsed(name, context);
+        if (state.Stack.Contains(key))
         {
             result.AddError($"Recursive {IncludeField} ({name})", node.StartPosition, QueryErrorCode.UnresolvedInclude);
             return node;
@@ -61,6 +91,9 @@ public class IncludeVisitor : QueryVisitor
             return node;
         }
 
+        if (ExceedsMaxDepth(state, node, context))
+            return node;
+
         if (++state.Expansions > options.MaxIncludeExpansions)
         {
             if (state.Expansions == options.MaxIncludeExpansions + 1)
@@ -68,7 +101,6 @@ public class IncludeVisitor : QueryVisitor
             return node;
         }
 
-        var parsed = state.GetParsed(name, context);
         if (parsed is null)
         {
             result.UnresolvedIncludes.Add(name);
@@ -81,14 +113,16 @@ public class IncludeVisitor : QueryVisitor
             return node;
         }
 
-        state.Stack.Add(name);
+        state.Stack.Add(key);
+        state.GroupDepth++;
         QueryNode? expanded;
         try
         {
-            expanded = parsed.Document.Query is { } query ? Accept(query.Clone(), context) : null;
+            expanded = parsed.Document.Query is { } query ? Accept(CloneAt(query, node), context) : null;
         }
         finally
         {
+            state.GroupDepth--;
             state.Stack.RemoveAt(state.Stack.Count - 1);
         }
 
@@ -123,6 +157,59 @@ public class IncludeVisitor : QueryVisitor
         };
     }
 
+    /// <summary>
+    /// Finds an include by its exact name, or otherwise by the first name that only differs by case.
+    /// </summary>
+    internal static bool TryFindInclude(IReadOnlyDictionary<string, string>? includes, string name, out string key, out string? text)
+    {
+        key = name;
+        text = null;
+        if (includes is null)
+            return false;
+
+        if (includes.TryGetValue(name, out text))
+            return true;
+
+        foreach (var include in includes)
+        {
+            if (string.Equals(include.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                (key, text) = include;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ExceedsMaxDepth(IncludeState state, QueryNode node, IQueryVisitorContext context)
+    {
+        int maxDepth = context.ParserOptions.MaxDepth;
+        if (state.GroupDepth < maxDepth)
+            return false;
+
+        if (!state.IsMaxDepthReported)
+        {
+            state.IsMaxDepthReported = true;
+            context.ValidationResult.AddError($"Query nesting depth exceeds the maximum of {maxDepth} after expanding includes", node.StartPosition, QueryErrorCode.MaxDepthExceeded);
+        }
+
+        return true;
+    }
+
+    private static QueryNode CloneAt(QueryNode query, QueryNode reference)
+    {
+        var clone = query.Clone();
+        clone.Walk(node =>
+        {
+            node.StartPosition = reference.StartPosition;
+            node.EndPosition = reference.EndPosition;
+            node.StartLine = reference.StartLine;
+            node.StartColumn = reference.StartColumn;
+        });
+        return clone;
+    }
+
     private static IncludeState GetState(IQueryVisitorContext context)
     {
         var state = context.GetValue<IncludeState>(StateKey);
@@ -150,41 +237,28 @@ public class IncludeVisitor : QueryVisitor
 
     private sealed class IncludeState
     {
-        private Dictionary<string, LuceneParseResult?>? _parsed;
+        private Dictionary<string, (string Key, LuceneParseResult? Parsed)>? _parsed;
 
         public List<string> Stack { get; } = [];
 
         public int Expansions { get; set; }
 
-        public LuceneParseResult? GetParsed(string name, IQueryVisitorContext context)
+        public int GroupDepth { get; set; }
+
+        public bool IsMaxDepthReported { get; set; }
+
+        public (string Key, LuceneParseResult? Parsed) GetParsed(string name, IQueryVisitorContext context)
         {
-            _parsed ??= new Dictionary<string, LuceneParseResult?>(StringComparer.OrdinalIgnoreCase);
+            _parsed ??= new Dictionary<string, (string, LuceneParseResult?)>(StringComparer.Ordinal);
             if (_parsed.TryGetValue(name, out var result))
                 return result;
 
-            result = context.Includes is { } includes && TryGetInclude(includes, name, out string? text) && !string.IsNullOrWhiteSpace(text)
-                ? LuceneQuery.Parse(text, context.ParserOptions)
-                : null;
+            result = TryFindInclude(context.Includes, name, out string key, out string? text) && !string.IsNullOrWhiteSpace(text)
+                ? (key, LuceneQuery.Parse(text, context.ParserOptions))
+                : (key, null);
 
             _parsed[name] = result;
             return result;
-        }
-
-        private static bool TryGetInclude(IReadOnlyDictionary<string, string> includes, string name, out string? text)
-        {
-            if (includes.TryGetValue(name, out text))
-                return true;
-
-            foreach (var include in includes)
-            {
-                if (string.Equals(include.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    text = include.Value;
-                    return true;
-                }
-            }
-
-            return false;
         }
     }
 }

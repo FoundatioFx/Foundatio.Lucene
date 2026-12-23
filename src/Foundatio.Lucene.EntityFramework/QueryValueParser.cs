@@ -104,10 +104,11 @@ internal static class QueryValueParser
             return true;
         }
 
-        if (!Enum.TryParse(type, text, ignoreCase: true, out object? parsed))
+        // Enum.TryParse combines comma-separated names, which only means something for flags.
+        bool isFlags = type.IsDefined(typeof(FlagsAttribute), inherit: false);
+        if (!isFlags && text.Contains(',') || !Enum.TryParse(type, text, ignoreCase: true, out object? parsed))
             return false;
 
-        bool isFlags = type.IsDefined(typeof(FlagsAttribute), inherit: false);
         if (!isFlags && !Enum.IsDefined(type, parsed))
             return false;
 

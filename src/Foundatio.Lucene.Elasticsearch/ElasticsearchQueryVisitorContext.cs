@@ -1,3 +1,4 @@
+using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 using Foundatio.Lucene.Visitors;
 
@@ -84,6 +85,27 @@ public class ElasticsearchQueryVisitorContext : QueryVisitorContext
 
     internal ElasticRuntimeField? GetRuntimeField(string field) =>
         _runtimeFields?.Find(f => string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Gets the type of a field from its mapping, or else from its runtime field definition.
+    /// </summary>
+    internal FieldType GetFieldType(string field, ElasticFieldMapping? mapping)
+    {
+        if (mapping is { Found: true })
+            return ElasticMappingResolver.GetFieldType(mapping.Property);
+
+        return GetRuntimeField(field)?.Type switch
+        {
+            RuntimeFieldType.Boolean => FieldType.Boolean,
+            RuntimeFieldType.Date => FieldType.Date,
+            RuntimeFieldType.Double => FieldType.Double,
+            RuntimeFieldType.Long => FieldType.Long,
+            RuntimeFieldType.GeoPoint => FieldType.GeoPoint,
+            RuntimeFieldType.Ip => FieldType.Ip,
+            RuntimeFieldType.Keyword => FieldType.Keyword,
+            _ => FieldType.None
+        };
+    }
 
     internal void SetGeoLocation(string text, string location) => (_geoLocations ??= new(StringComparer.Ordinal))[text] = location;
 

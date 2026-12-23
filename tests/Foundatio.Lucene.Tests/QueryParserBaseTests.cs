@@ -782,6 +782,101 @@ public class QueryParserBaseTests
         Assert.All(results, r => Assert.Equal($"(bool +(group async.i{r.i}_field:1) +async.f{r.i}:x)", r.Item2));
     }
 
+    [Fact]
+    public async Task ProcessAsync_MalformedInclude_ReportsErrorWithoutResolvingItsFields()
+    {
+        // Arrange
+        var parser = new TestQueryParser(new TestQueryParserConfiguration
+        {
+            DefaultFields = ["title"],
+            Includes = new Dictionary<string, string> { ["bad"] = string.Concat(Enumerable.Repeat("a:1) ", 20_000)) }
+        });
+        var context = parser.CreateContext();
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync("@include:bad", context, TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Equal(QueryErrorCode.UnresolvedInclude, exception.ErrorCode);
+        Assert.Empty(Assert.Single(parser.Resolutions).Fields);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_IncludeNamesDifferingByCase_AreSeparate()
+    {
+        var parser = new TestQueryParser(new TestQueryParserConfiguration
+        {
+            Includes = new Dictionary<string, string> { ["Open"] = "a:1", ["open"] = "b:2" }
+        });
+
+        var result = await parser.ProcessAsync("@include:Open @include:open @include:OPEN", parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        Assert.Equal("(a:1) (b:2) (a:1)", QueryStringBuilder.ToQueryString(result));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_NoIncludeReferences_DoesNotCopyIncludes()
+    {
+        var includes = new Dictionary<string, string> { ["open"] = "b:2" };
+        var parser = new TestQueryParser(new TestQueryParserConfiguration { Includes = includes });
+        var context = parser.CreateContext();
+
+        await parser.ProcessAsync("a:1", context, TestContext.Current.CancellationToken);
+
+        Assert.Same(includes, context.Includes);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_ResolverTimesOut_ReportsValidationError()
+    {
+        // Arrange
+        var parser = new TestQueryParser(new TestQueryParserConfiguration
+        {
+            IncludeResolver = (_, _, _) => throw new TaskCanceledException("timed out"),
+            AsyncFieldResolver = (_, _, _) => throw new TaskCanceledException("timed out")
+        });
+
+        // Act
+        var includeException = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync("@include:a", parser.CreateContext(), TestContext.Current.CancellationToken));
+        var fieldException = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync("a:1", parser.CreateContext(), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Contains("timed out", includeException.Message);
+        Assert.Contains("timed out", fieldException.Message);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_ReusedContext_KeepsResolversAddedAfterTheAsyncResolver()
+    {
+        // Arrange
+        var parser = new TestQueryParser(new TestQueryParserConfiguration { AsyncFieldResolver = (field, _, _) => ValueTask.FromResult<string?>("async_" + field) });
+        var context = parser.CreateContext();
+        await parser.ProcessAsync("a:1", context, TestContext.Current.CancellationToken);
+        var resolver = context.FieldResolver!;
+        context.FieldResolver = (field, ctx) => resolver(field, ctx)?.ToUpperInvariant();
+
+        // Act
+        var result = await parser.ProcessAsync("b:1", context, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal("ASYNC_B:1", QueryStringBuilder.ToQueryString(result));
+    }
+
+    [Fact]
+    public void RemoveVisitor_IncludeVisitor_StopsExpansionInSortsAndAggregations()
+    {
+        // Arrange
+        var configuration = new TestQueryParserConfiguration { Includes = new Dictionary<string, string> { ["saved"] = "name" } };
+        var parser = new TestQueryParser(configuration);
+        Assert.Equal("name", Assert.Single(parser.Sort("@include:saved", parser.CreateContext())).Field);
+
+        // Act
+        configuration.RemoveVisitor<IncludeVisitor>();
+
+        // Assert
+        Assert.Throws<QueryValidationException>(() => parser.Sort("@include:saved", parser.CreateContext()));
+    }
+
     private static TestQueryParserConfiguration CreateConfiguration() => new()
     {
         ParserOptions = new LuceneParserOptions { MaxDepth = 200 },

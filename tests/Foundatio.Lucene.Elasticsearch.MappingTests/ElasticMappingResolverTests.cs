@@ -873,4 +873,48 @@ public class ElasticMappingResolverTests(ITestOutputHelper output) : MappingTest
 
         public string? Summary { get; set; }
     }
+
+    [Theory]
+    [InlineData("metrics.cpu.load", "metrics.cpu.load", typeof(IntegerNumberProperty))]
+    [InlineData("METRICS.CPU.LOAD", "metrics.cpu.load", typeof(IntegerNumberProperty))]
+    [InlineData("metrics.cpu", "metrics.cpu", typeof(KeywordProperty))]
+    [InlineData("metrics.cpu.load.max", "metrics.cpu.load.max", typeof(LongNumberProperty))]
+    [InlineData("labels.team.name", "labels.team.name", typeof(FlattenedProperty))]
+    public void GetMapping_WithDottedOrFlattenedName_ReturnsMapping(string field, string expectedPath, Type expectedType)
+    {
+        // Arrange - with subobjects: false a name can contain dots and be a prefix of another name.
+        using var resolver = new ElasticMappingResolver(new TypeMapping
+        {
+            Properties = CreateProperties(
+                ("metrics", new ObjectProperty
+                {
+                    Properties = CreateProperties(("cpu", new KeywordProperty()), ("cpu.load", new IntegerNumberProperty()), ("cpu.load.max", new LongNumberProperty()))
+                }),
+                ("labels", new FlattenedProperty()))
+        }, Inferrer);
+
+        // Act
+        var mapping = resolver.GetMapping(field);
+
+        // Assert
+        Assert.True(mapping.Found);
+        Assert.Equal(expectedPath, mapping.FullPath);
+        Assert.IsType(expectedType, mapping.Property);
+    }
+
+    [Fact]
+    public void GetSortFieldName_WithSubFieldsThatDoNotHoldTheValue_PrefersKeyword()
+    {
+        // Arrange
+        using var resolver = new ElasticMappingResolver(new TypeMapping
+        {
+            Properties = CreateProperties(
+                ("title", new TextProperty { Fields = CreateProperties(("suggest", new CompletionProperty()), ("length", new TokenCountProperty()), ("number", new LongNumberProperty()), ("raw", new KeywordProperty())) }),
+                ("body", new TextProperty { Fields = CreateProperties(("suggest", new CompletionProperty()), ("length", new TokenCountProperty())) }))
+        }, Inferrer);
+
+        // Act & Assert
+        Assert.Equal("title.raw", resolver.GetSortFieldName("title"));
+        Assert.Equal("body", resolver.GetSortFieldName("body"));
+    }
 }

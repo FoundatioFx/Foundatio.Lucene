@@ -28,4 +28,12 @@ public class RemoveFieldsQueryVisitorTests
     {
         Assert.Equal(expected, RemoveFieldsQueryVisitor.Run(query, ["field1"]));
     }
+
+    [Theory]
+    [InlineData("a:1 OR (f:1 OR -b:2)", "a:1 OR (-b:2)")]
+    [InlineData("a:1 OR (f:1 -b:2)", "a:1 OR (-b:2)")]
+    public void Run_SingleProhibitedClauseLeft_KeepsItsGroup(string query, string expected)
+    {
+        Assert.Equal(expected, RemoveFieldsQueryVisitor.Run(query, ["f"]));
+    }
 }

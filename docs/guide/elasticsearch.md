@@ -48,7 +48,7 @@ See [Elasticsearch Mappings](./elasticsearch-mappings) for sources, merging, and
 
 ### How terms are translated
 
-| Term | Text field | Keyword, numeric, date, boolean, or unmapped field |
+| Term | Text field | Keyword or other exact-value field, or unmapped field |
 |---|---|---|
 | `title:hello` | `match` | `term` (with a typed value for numbers and booleans) |
 | `title:"hello world"` | `match_phrase` | `term`, or `match_phrase` with slop |
@@ -60,7 +60,12 @@ See [Elasticsearch Mappings](./elasticsearch-mappings) for sources, merging, and
 | `_missing_:title` | `bool.must_not.exists` | `bool.must_not.exists` |
 | `price:[1 TO 5]`, `price:>5` | `range` | `range` (dates use `range` with `time_zone`) |
 
-Regex, fuzzy, and phrase slop on numeric, date, and boolean fields, and values that don't fit the field's type (`count:abc`), are validation errors.
+Some field types support only part of this. These are validation errors, because Elasticsearch would reject the request:
+
+- Prefixes, wildcards, regex, fuzzy, and phrase slop on numeric, date, boolean, IP, and range fields.
+- Wildcards (other than a prefix), regex, and fuzzy on a key of a `flattened` field, such as `labels.team`.
+- Text on `geo_shape` and `shape` fields.
+- Values that don't fit the field's type, such as `count:abc` or `ip:localhost`. IP fields accept addresses and, outside ranges, CIDR blocks (`ip:"10.0.0.0/8"`).
 
 Field names are matched against the mapping ignoring case and replaced with the mapped spelling. Fields that are neither mapped nor runtime fields are reported as unresolved; set `AllowUnresolvedFields = false` to reject them.
 
@@ -72,7 +77,7 @@ Terms without a field search `DefaultFields`:
 c.DefaultFields = ["title", "body", "tags"];
 ```
 
-Analyzed default fields are searched together with `multi_match`; non-analyzed ones get their own typed clauses; default fields under nested paths get nested queries. Without default fields, Elasticsearch's `index.query.default_field` applies.
+Analyzed default fields are searched together with `multi_match`; non-analyzed ones get their own typed clauses; default fields under nested paths get nested queries. With several default fields, those a term or range can't apply to (a word on a numeric field, a wildcard on a date) are skipped; if none are left the clause matches nothing. Without default fields, Elasticsearch's `index.query.default_field` applies.
 
 ## Boolean logic and scoring
 
@@ -138,7 +143,7 @@ location:"51.5,-0.12"~5km
 location:[51.5,-0.12 TO 50.0,1.0]
 ```
 
-The distance defaults to `10mi`. To accept place names, configure a `GeoLocationResolver`; it runs in the resolution phase and returns a `lat,lon` or geohash:
+The distance defaults to `10mi`. Coordinates out of range, unknown distance units, and wildcards are validation errors. To accept place names, configure a `GeoLocationResolver`; it runs in the resolution phase and returns a `lat,lon` or geohash:
 
 ```csharp
 c.GeoLocationResolver = async (location, context, cancellationToken) => await geocoder.LookupAsync(location, cancellationToken);

@@ -48,9 +48,11 @@ With a mapping, the Elasticsearch provider picks a sortable field and sets `unma
 | integer `count` | `{"count":{"order":"asc","unmapped_type":"integer"}}` |
 | nested `children.name` | adds `"nested":{"path":"children"}` (nested chains for multi-level nesting, plus the nested filter if one is configured) |
 | `_score`, `_doc` | score and index-order sorts |
-| geo_point `location:"51.5,-0.12"` or `location:gcpvj0` | `{"_geo_distance":{"location":{"lat":51.5,"lon":-0.12},"order":"asc","distance_type":"arc"}}` |
+| geo_point `location:"51.5,-0.12"` or `location:gcpvj0` | `{"_geo_distance":{"location":{"lat":51.5,"lon":-0.12},"order":"asc","distance_type":"arc","ignore_unmapped":true}}` |
 
 A value on any other field is a validation error, as it is for the Entity Framework provider.
+
+`unmapped_type` is `double` for `scaled_float` fields and `integer` for `token_count` fields. Sorting on an `unsigned_long` field across indices where some don't have it still fails, because the .NET client can't express that type.
 
 ## Aggregation expressions
 
@@ -83,14 +85,14 @@ Each aggregation is named `{type}_{field}` using the field as written (before al
 | `histogram` | interval (default 50) | | sub-aggregations |
 | `date` | interval | time zone | `@missing:date`, `@offset:6h` (`-@offset:6h` or `@offset:"-6h"` for negative), sub-aggregations |
 | `geogrid` | precision 1–12 (default 1) | | sub-aggregations |
-| `terms` | size | minimum document count | `@include:value`, `@include:/regex/`, `@exclude:...`, `@missing:value`, `@min:count`, sub-aggregations |
-| `tophits` | size | | `@include:field`, `@exclude:field` (source filtering) |
+| `terms` | size (at least 1) | minimum document count | `@include:value`, `@include:/regex/`, `@exclude:...`, `@missing:value`, `@min:count`, sub-aggregations |
+| `tophits` | size (at least 1) | | `@include:field`, `@exclude:field` (source filtering) |
 
 Unknown types and invalid modifier values are validation errors.
 
 ### Date histograms
 
-The interval accepts calendar units — `s`, `m`, `h`, `d`, `w`, `M`, `q`, `y` (or `1d`, `day`, and so on) — or any fixed interval such as `2d` or `90m`. Without an interval the histogram uses days, or, when the request has a `StartDate` and `EndDate`, a fixed interval that produces about 100 buckets together with `extended_bounds`.
+The interval accepts calendar units — `s`, `m`, `h`, `d`, `w`, `M`, `q`, `y` (or `1d`, `day`, and so on) — or any fixed interval such as `2d` or `90m`. Fractions such as `1.5h` aren't supported. Without an interval the histogram uses days, or, when the request has a `StartDate` and `EndDate`, a fixed interval that produces about 100 buckets together with `extended_bounds`.
 
 The time zone comes from `^` (`date:created^-5h`, `date:created^"America/Chicago"`) or the configured default time zone. Offsets written as time units (`1h`, `-5h`) are converted to `+01:00` / `-05:00`.
 

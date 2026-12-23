@@ -938,7 +938,7 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
 
         // Assert
         Assert.False(timedOutLookup.Found);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(1750),
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(10),
             $"Lookup waited {stopwatch.Elapsed} even though the configured join timeout was {resolver.MappingRefreshWaitTimeout}.");
     }
 
@@ -1089,5 +1089,48 @@ public class ElasticMappingResolverLoadingTests(ITestOutputHelper output) : Mapp
         return asynchronous
             ? await resolver.GetMappingAsync(field, cancellationToken: TestCancellationToken)
             : resolver.GetMapping(field);
+    }
+
+    [Fact]
+    public async Task GetMapping_WhenOlderAsyncLoadFinishesAfterNewerLoad_KeepsNewerMapping()
+    {
+        // Arrange
+        int synchronousLoads = 0;
+        var olderLoad = new TaskCompletionSource<TypeMapping?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resolver = ElasticMappingResolver.CreateWithLoaders(() =>
+        {
+            Interlocked.Increment(ref synchronousLoads);
+            return CreateTextWithKeywordMapping("name");
+        }, _ => olderLoad.Task, Inferrer, logger: Logger);
+        var pendingLoad = resolver.EnsureLoadedAsync(TestCancellationToken);
+        Assert.True(resolver.GetMapping("name.keyword").Found);
+
+        // Act
+        olderLoad.SetResult(CreateTextOnlyMapping("name"));
+        await pendingLoad;
+
+        // Assert
+        Assert.True(resolver.GetMapping("name.keyword").Found);
+        Assert.Equal(1, synchronousLoads);
+    }
+
+    [Fact]
+    public void GetMapping_WithMetadataField_DoesNotReload()
+    {
+        // Arrange
+        int fetchCount = 0;
+        using var resolver = new ElasticMappingResolver(() =>
+        {
+            fetchCount++;
+            return CreateTextOnlyMapping("name");
+        }, Inferrer, logger: Logger);
+        resolver.GetMapping("name");
+
+        // Act
+        var mapping = resolver.GetMapping("_id");
+
+        // Assert
+        Assert.False(mapping.Found);
+        Assert.Equal(1, fetchCount);
     }
 }

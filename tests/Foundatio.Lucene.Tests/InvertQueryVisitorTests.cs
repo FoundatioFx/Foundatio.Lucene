@@ -51,6 +51,14 @@ public class InvertQueryVisitorTests
         Assert.Equal(expected, InvertQueryVisitor.Run(query, NonInvertedFields, "is_deleted:true"));
     }
 
+    [Theory]
+    [InlineData("(noninvertedfield1:value OR @include:other)", "(NOT (noninvertedfield1:value OR @include:other))")]
+    [InlineData("noninvertedfield1:value @custom:x", "noninvertedfield1:value (NOT @custom:x)")]
+    public void Run_SpecialFieldNextToNonInvertedField_IsInverted(string query, string expected)
+    {
+        Assert.Equal(expected, InvertQueryVisitor.Run(query, NonInvertedFields));
+    }
+
     [Fact]
     public void Run_TwiceOnScopedQuery_RestoresOriginalMeaning()
     {

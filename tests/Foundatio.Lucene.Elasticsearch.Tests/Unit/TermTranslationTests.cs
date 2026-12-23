@@ -1,4 +1,5 @@
 using System.Globalization;
+using Elastic.Clients.Elasticsearch.Mapping;
 using Foundatio.Lucene.Elasticsearch.Tests.Utility;
 
 namespace Foundatio.Lucene.Elasticsearch.Tests.Unit;
@@ -565,4 +566,80 @@ public class TermTranslationTests
         ElasticAssert.Json(expected, result);
     }
 
+    [Theory]
+    [InlineData("ip:10.0.0.1", "{'term':{'ip':{'value':'10.0.0.1'}}}")]
+    [InlineData("ip:\"10.0.0.0/8\"", "{'term':{'ip':{'value':'10.0.0.0/8'}}}")]
+    [InlineData("ip:\"2001:db8::1\"", "{'term':{'ip':{'value':'2001:db8::1'}}}")]
+    [InlineData("ip:[10.0.0.1 TO 10.0.0.9]", "{'range':{'ip':{'gte':'10.0.0.1','lte':'10.0.0.9'}}}")]
+    [InlineData("intRange:5", "{'term':{'intRange':{'value':'5'}}}")]
+    [InlineData("labels.team:core", "{'term':{'labels.team':{'value':'core'}}}")]
+    [InlineData("labels.team:co*", "{'prefix':{'labels.team':{'value':'co'}}}")]
+    [InlineData("metrics.cpu.load:5", "{'term':{'metrics.cpu.load':{'value':5}}}")]
+    public void BuildQuery_WithSpecializedFieldType_BuildsSupportedQuery(string query, string expected)
+    {
+        // Arrange
+        var parser = CreateSpecializedParser();
+
+        // Act
+        var result = parser.BuildQuery(query);
+
+        // Assert
+        ElasticAssert.Json(expected, result);
+    }
+
+    [Theory]
+    [InlineData("ip:localhost")]
+    [InlineData("ip:10.1")]
+    [InlineData("ip:010.0.0.1")]
+    [InlineData("ip:\"10.0.0.0/33\"")]
+    [InlineData("ip:\"[::1]\"")]
+    [InlineData("ip:[\"10.0.0.0/8\" TO 11.0.0.0]")]
+    [InlineData("ip:10.*")]
+    [InlineData("intRange:abc")]
+    [InlineData("intRange:5*")]
+    [InlineData("number:1*")]
+    [InlineData("bool:t*")]
+    [InlineData("labels.team:c*e")]
+    [InlineData("labels.team:/co.*/")]
+    [InlineData("labels.team:core~1")]
+    [InlineData("shape:hello")]
+    public void BuildQuery_WithValueOrQueryKindFieldTypeRejects_ThrowsValidationException(string query)
+    {
+        var parser = CreateSpecializedParser();
+
+        Assert.Throws<QueryValidationException>(() => parser.BuildQuery(query));
+    }
+
+    [Theory]
+    [InlineData("hello", "{'match':{'text':{'query':'hello'}}}")]
+    [InlineData("10.0.0.1", "{'bool':{'should':[{'match':{'text':{'query':'10.0.0.1'}}},{'term':{'ip':{'value':'10.0.0.1'}}}]}}")]
+    public void BuildQuery_WithSpecializedDefaultFields_SearchesOnlyFieldsThatAcceptTheTerm(string query, string expected)
+    {
+        // Arrange
+        var parser = CreateSpecializedParser(c => c.DefaultFields = ["text", "ip", "geo", "intRange", "shape"]);
+
+        // Act
+        var result = parser.BuildQuery(query);
+
+        // Assert
+        ElasticAssert.Json(expected, result);
+    }
+
+    private static ElasticsearchQueryParser CreateSpecializedParser(Action<ElasticsearchQueryParserConfiguration>? configure = null)
+    {
+        var mapping = TestMapping.Create();
+        mapping.Properties!.Add("ip", new IpProperty());
+        mapping.Properties.Add("intRange", new IntegerRangeProperty());
+        mapping.Properties.Add("shape", new GeoShapeProperty());
+        mapping.Properties.Add("labels", new FlattenedProperty());
+        mapping.Properties.Add("metrics", new ObjectProperty { Properties = new Properties { { "cpu.load", new IntegerNumberProperty() } } });
+
+        return new ElasticsearchQueryParser(c =>
+        {
+            c.UseScoring = true;
+            c.UseMappings(mapping);
+            c.ValidationOptions = new QueryValidationOptions { AllowUnresolvedFields = false };
+            configure?.Invoke(c);
+        });
+    }
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.Mapping;
 
@@ -23,6 +22,9 @@ internal static class ElasticsearchSortBuilder
             var order = field.Direction == SortDirection.Descending ? SortOrder.Desc : SortOrder.Asc;
             switch (field.Field)
             {
+                case "_score" or "_doc" when field.Value is not null:
+                    AddValueError(field, context);
+                    continue;
                 case "_score":
                     sorts.Add(new SortOptions { Score = new ScoreSort { Order = order } });
                     continue;
@@ -39,16 +41,7 @@ internal static class ElasticsearchSortBuilder
 
             var resolver = context.MappingResolver;
             string sortField = resolver?.GetSortFieldName(field.Field) ?? field.Field;
-            var fieldType = resolver is null ? FieldType.None : ElasticMappingResolver.GetFieldType(resolver.GetMapping(sortField, followAlias: true).Property);
-            if (fieldType == FieldType.None && context.GetRuntimeField(field.Field) is { } runtime)
-                fieldType = runtime.Type switch
-                {
-                    RuntimeFieldType.Boolean => FieldType.Boolean,
-                    RuntimeFieldType.Date => FieldType.Date,
-                    RuntimeFieldType.Double => FieldType.Double,
-                    RuntimeFieldType.Long => FieldType.Long,
-                    _ => FieldType.Keyword
-                };
+            var fieldType = context.GetFieldType(field.Field, resolver?.GetMapping(sortField, followAlias: true));
 
             if (field.Value is { } value)
             {
@@ -56,7 +49,7 @@ internal static class ElasticsearchSortBuilder
                 {
                     if (ParseLocation(value, field, context) is { } location)
                     {
-                        var geoSort = new GeoDistanceSort { Field = sortField, Location = [location], Order = order, DistanceType = GeoDistanceType.Arc };
+                        var geoSort = new GeoDistanceSort { Field = sortField, Location = [location], Order = order, DistanceType = GeoDistanceType.Arc, IgnoreUnmapped = true };
                         if (context.UseNested && resolver?.GetMapping(field.Field, followAlias: true) is { NestedPath: { } geoNestedPath } geoMapping)
                             geoSort.Nested = BuildNestedSort(geoMapping.NestedPathChain, context.GetNestedFilter(geoNestedPath, field.Field));
 
@@ -64,7 +57,7 @@ internal static class ElasticsearchSortBuilder
                     }
                 }
                 else
-                    context.ValidationResult.AddError($"Sort values are only supported on geo_point fields, where they sort by distance ({field.OriginalField}:{value}).", field.Position, QueryErrorCode.UnsupportedQueryType);
+                    AddValueError(field, context);
 
                 continue;
             }
@@ -72,7 +65,7 @@ internal static class ElasticsearchSortBuilder
             var fieldSort = new FieldSort(sortField)
             {
                 Order = order,
-                UnmappedType = fieldType == FieldType.None ? FieldType.Keyword : fieldType
+                UnmappedType = GetUnmappedType(fieldType)
             };
 
             if (context.UseNested && resolver?.GetMapping(field.Field, followAlias: true) is { NestedPath: { } nestedPath } mapping)
@@ -85,26 +78,33 @@ internal static class ElasticsearchSortBuilder
         return sorts;
     }
 
+    private static void AddValueError(SortField field, ElasticsearchQueryVisitorContext context)
+    {
+        context.ValidationResult.AddError($"Sort values are only supported on geo_point fields, where they sort by distance ({field.OriginalField}:{field.Value}).", field.Position, QueryErrorCode.UnsupportedQueryType);
+    }
+
+    /// <summary>
+    /// The type an index that doesn't have the field sorts it as. It has to exist without further settings and be
+    /// comparable with the values of the indices that do have the field.
+    /// </summary>
+    private static FieldType GetUnmappedType(FieldType fieldType) => fieldType switch
+    {
+        FieldType.None or FieldType.Flattened => FieldType.Keyword,
+        FieldType.ScaledFloat => FieldType.Double,
+        FieldType.TokenCount => FieldType.Integer,
+        _ => fieldType
+    };
+
     /// <summary>
     /// Reads a <c>lat,lon</c> point; anything else (a geohash) is passed to Elasticsearch as text.
     /// </summary>
     private static GeoLocation? ParseLocation(string value, SortField field, ElasticsearchQueryVisitorContext context)
     {
-        string[] parts = value.Split(',');
-        if (parts.Length == 2
-            && double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double lat)
-            && double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double lon))
-        {
-            if (!double.IsFinite(lat) || !double.IsFinite(lon) || lat is < -90 or > 90 || lon is < -180 or > 180)
-            {
-                context.ValidationResult.AddError($"Invalid geo sort coordinates '{value}'; latitude must be between -90 and 90 and longitude between -180 and 180, both finite.", field.Position);
-                return null;
-            }
+        if (ElasticsearchGeoPoint.TryParse(value, out var point))
+            return point is null ? GeoLocation.Text(value) : GeoLocation.LatitudeLongitude(point);
 
-            return GeoLocation.LatitudeLongitude(new LatLonGeoLocation { Lat = lat, Lon = lon });
-        }
-
-        return GeoLocation.Text(value);
+        context.ValidationResult.AddError($"Invalid geo sort coordinates '{value}'; {ElasticsearchGeoPoint.CoordinateRequirement}.", field.Position);
+        return null;
     }
 
     private static NestedSortValue BuildNestedSort(IReadOnlyList<string> chain, Elastic.Clients.Elasticsearch.QueryDsl.Query? filter)

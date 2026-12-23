@@ -33,6 +33,8 @@ public abstract class QueryParserConfiguration
             .AddVisitor(IncludeVisitor.Instance, IncludeVisitorPriority)
             .AddVisitor(FieldResolverQueryVisitor.Instance, FieldResolverVisitorPriority)
             .AddVisitor(ValidationVisitor.Instance, ValidationVisitorPriority);
+        SortVisitor.AddVisitor(IncludeVisitor.Instance, IncludeVisitorPriority);
+        AggregationVisitor.AddVisitor(IncludeVisitor.Instance, IncludeVisitorPriority);
     }
 
     /// <summary>
@@ -102,12 +104,14 @@ public abstract class QueryParserConfiguration
     public ChainedQueryVisitor QueryVisitor { get; } = new();
 
     /// <summary>
-    /// The visitors run on every sort expression after include expansion and before its fields are resolved.
+    /// The visitors run on every sort expression before its fields are resolved: the built-in
+    /// <see cref="IncludeVisitor"/> (priority 0), plus any added visitors.
     /// </summary>
     public ChainedQueryVisitor SortVisitor { get; } = new();
 
     /// <summary>
-    /// The visitors run on every aggregation expression after include expansion and before its fields are resolved.
+    /// The visitors run on every aggregation expression before its fields are resolved: the built-in
+    /// <see cref="IncludeVisitor"/> (priority 0), plus any added visitors.
     /// </summary>
     public ChainedQueryVisitor AggregationVisitor { get; } = new();
 

@@ -13,6 +13,7 @@ namespace Foundatio.Lucene.EntityFramework;
 public static class EntityFrameworkExtensions
 {
     private static readonly ConditionalWeakTable<Action<EntityFrameworkQueryParserConfiguration>, EntityFrameworkQueryParser> ConfiguredParsers = new();
+    private static readonly Action<EntityFrameworkQueryParserConfiguration> DefaultConfiguration = static _ => { };
 
     /// <summary>
     /// Filters <paramref name="source"/> with a Lucene query. The entity's fields are discovered from the model of the
@@ -100,15 +101,13 @@ public static class EntityFrameworkExtensions
     /// <summary>
     /// Associates a parser created with <paramref name="configure"/> with the contexts built from these options. The
     /// parser is reused whenever the same delegate instance is passed again (as it is for lambdas that capture
-    /// nothing); otherwise prefer <see cref="AddLuceneQuery(DbContextOptionsBuilder, EntityFrameworkQueryParser)"/>
+    /// nothing) or omitted; otherwise prefer <see cref="AddLuceneQuery(DbContextOptionsBuilder, EntityFrameworkQueryParser)"/>
     /// with a shared parser.
     /// </summary>
     public static DbContextOptionsBuilder AddLuceneQuery(this DbContextOptionsBuilder optionsBuilder, Action<EntityFrameworkQueryParserConfiguration>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
-        var parser = configure is null
-            ? new EntityFrameworkQueryParser()
-            : ConfiguredParsers.GetValue(configure, static c => new EntityFrameworkQueryParser(c));
+        var parser = ConfiguredParsers.GetValue(configure ?? DefaultConfiguration, static c => new EntityFrameworkQueryParser(c));
 
         return optionsBuilder.AddLuceneQuery(parser);
     }

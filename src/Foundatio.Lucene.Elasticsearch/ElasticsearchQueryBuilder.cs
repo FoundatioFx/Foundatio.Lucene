@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.Mapping;
@@ -252,6 +254,10 @@ internal static partial class ElasticsearchQueryBuilder
             for (int dot = first.LastIndexOf('.'); dot > 0; dot = first.LastIndexOf('.', dot - 1))
             {
                 string prefix = first[..dot];
+                // Inside an explicit nested group the clauses already apply to one document of that path.
+                if (_currentNestedPath is { } current && (current == prefix || current.StartsWith(prefix + ".", StringComparison.Ordinal)))
+                    return null;
+
                 if (second.StartsWith(prefix + ".", StringComparison.Ordinal) && GetMapping(prefix) is { Property: NestedProperty })
                     return prefix;
             }
@@ -305,7 +311,11 @@ internal static partial class ElasticsearchQueryBuilder
         private Part BuildTerm(TermNode node, string? field)
         {
             if (field is not null && IsGeoField(field))
-                return BuildGeoDistance(node.UnescapedTerm, node.ProximityText, node.BoostText, field, node);
+            {
+                return node.IsPrefix || node.IsWildcard
+                    ? Error($"Wildcard queries are not supported on field '{field}' of type '{FieldType.GeoPoint}'.", node)
+                    : BuildGeoDistance(node.UnescapedTerm, node.ProximityText, node.BoostText, field, node);
+            }
 
             if (!TryCreateTerm(node, out var term))
                 return new Part(new MatchNoneQuery());
@@ -375,13 +385,17 @@ internal static partial class ElasticsearchQueryBuilder
             var queries = new List<Query>();
             foreach (string defaultField in defaultFields)
             {
-                if (BuildSingleFieldRange(node, ResolveDefaultField(defaultField)).Query is { } query)
+                string resolved = ResolveDefaultField(defaultField);
+                if (defaultFields.Length > 1 && !CanSearch(node, resolved))
+                    continue;
+
+                if (BuildSingleFieldRange(node, resolved).Query is { } query)
                     queries.Add(query);
             }
 
             return queries.Count switch
             {
-                0 => Part.None,
+                0 => new Part(new MatchNoneQuery()),
                 1 => new Part(queries[0]),
                 _ => new Part(new BoolQuery { Should = queries, MinimumShouldMatch = 1 })
             };
@@ -397,12 +411,18 @@ internal static partial class ElasticsearchQueryBuilder
                 if (node.Min is null || node.Max is null)
                     return Error($"Geo bounding box queries on '{field}' require both corners.", node);
 
+                if (!ElasticsearchGeoPoint.TryParse(node.Min, out _) || !ElasticsearchGeoPoint.TryParse(node.Max, out _))
+                    return Error($"Invalid geo bounding box coordinates on '{field}'; {ElasticsearchGeoPoint.CoordinateRequirement}.", node);
+
+                if (!TryReadBoost(node.BoostText, node, out float? boxBoost))
+                    return new Part(new MatchNoneQuery());
+
                 var box = GeoBounds.TopLeftBottomRight(new TopLeftBottomRightGeoBounds
                 {
                     TopLeft = GeoLocation.Text(node.Min),
                     BottomRight = GeoLocation.Text(node.Max)
                 });
-                return WrapNested(field, new GeoBoundingBoxQuery(box, field));
+                return WrapNested(field, new GeoBoundingBoxQuery(box, field) { Boost = boxBoost });
             }
 
             if (fieldType is FieldType.Date or FieldType.DateNanos)
@@ -436,7 +456,7 @@ internal static partial class ElasticsearchQueryBuilder
 
             foreach (string? bound in (string?[])[node.Min, node.Max])
             {
-                if (bound is not null && !IsValidValue(bound, fieldType))
+                if (bound is not null && !IsValidRangeBound(bound, fieldType))
                     return Error($"'{bound}' is not a valid range bound for field '{field}' of type '{fieldType}'.", node);
             }
 
@@ -468,9 +488,7 @@ internal static partial class ElasticsearchQueryBuilder
             if (field.Contains('^'))
                 return Error($"Field names cannot contain '^': {field}", node);
 
-            string resolved = ResolveDefaultField(field);
-            Query query = new ExistsQuery(resolved);
-            var part = WrapNested(resolved, query);
+            var part = WrapNested(field, new ExistsQuery(field));
             if (!missing)
                 return part;
 
@@ -508,9 +526,11 @@ internal static partial class ElasticsearchQueryBuilder
             var mapping = GetMapping(field);
             var fieldType = GetFieldType(field, mapping);
 
-            if ((term.Regex is not null || term.Fuzziness is not null || term.Slop is not null) && IsScalar(fieldType))
+            if (!IsSupported(term, fieldType, mapping))
             {
-                _result.AddError($"Regex, fuzzy, and phrase-proximity queries are not supported on field '{field}' of type '{fieldType}'.", node.StartPosition);
+                _result.AddError(IsSpatial(fieldType)
+                    ? $"Text can't be searched on field '{field}' of type '{fieldType}'."
+                    : $"Wildcard, regex, fuzzy, and phrase-proximity queries are not supported on field '{field}' of type '{fieldType}'.", node.StartPosition);
                 return new MatchNoneQuery();
             }
 
@@ -561,12 +581,36 @@ internal static partial class ElasticsearchQueryBuilder
         /// </summary>
         private bool CanSearch(QueryTerm term, string field)
         {
-            var fieldType = GetFieldType(field, GetMapping(field));
-            if (!IsScalar(fieldType))
-                return true;
+            var mapping = GetMapping(field);
+            var fieldType = GetFieldType(field, mapping);
+            return IsSupported(term, fieldType, mapping) && (!IsScalar(fieldType) || IsValidValue(term.Value, fieldType));
+        }
 
-            return term.Regex is null && term.Wildcard is null && term.Fuzziness is null && term.Slop is null
-                && IsValidValue(term.Value, fieldType);
+        /// <summary>
+        /// Whether a range can be searched on a field when the field is one of several default fields.
+        /// </summary>
+        private bool CanSearch(RangeNode range, string field)
+        {
+            var fieldType = GetFieldType(field, GetMapping(field));
+            return !IsSpatial(fieldType)
+                && (range.Min is null || IsValidRangeBound(range.Min, fieldType))
+                && (range.Max is null || IsValidRangeBound(range.Max, fieldType));
+        }
+
+        /// <summary>
+        /// Whether Elasticsearch accepts the kind of term query on the field type. Keys of a <c>flattened</c> field
+        /// support exact values and prefixes only.
+        /// </summary>
+        private static bool IsSupported(QueryTerm term, FieldType fieldType, ElasticFieldMapping? mapping)
+        {
+            if (IsSpatial(fieldType))
+                return false;
+
+            if (mapping is { IsFlattenedKey: true })
+                return term.Regex is null && term.Fuzziness is null && (term.Wildcard is null || term.IsPrefix);
+
+            return !IsScalar(fieldType)
+                || term.Regex is null && term.Wildcard is null && term.Fuzziness is null && term.Slop is null;
         }
 
         private bool IsGeoField(string field) => GetFieldType(field, GetMapping(field)) == FieldType.GeoPoint;
@@ -579,6 +623,12 @@ internal static partial class ElasticsearchQueryBuilder
             string location = context.GetGeoLocation(text) ?? text;
             if (string.IsNullOrWhiteSpace(location))
                 return Error($"A location is required for geo distance queries on '{field}'.", node);
+
+            if (!ElasticsearchGeoPoint.TryParse(location, out _))
+                return Error($"Invalid geo coordinates '{location}'; {ElasticsearchGeoPoint.CoordinateRequirement}.", node);
+
+            if (distance is { Length: > 0 } && !ElasticsearchGeoPoint.IsValidDistance(distance))
+                return Error($"Invalid geo distance '{distance}'; use a positive number with an optional unit such as 10mi or 500m.", node);
 
             var query = new GeoDistanceQuery(distance is { Length: > 0 } ? distance : "10mi", field, GeoLocation.Text(location)) { Boost = boost };
             return WrapNested(field, query);
@@ -791,23 +841,7 @@ internal static partial class ElasticsearchQueryBuilder
             return context.MappingResolver?.GetMapping(field, followAlias: true);
         }
 
-        private FieldType GetFieldType(string field, ElasticFieldMapping? mapping)
-        {
-            if (mapping is { Found: true })
-                return ElasticMappingResolver.GetFieldType(mapping.Property);
-
-            return context.GetRuntimeField(field)?.Type switch
-            {
-                RuntimeFieldType.Boolean => FieldType.Boolean,
-                RuntimeFieldType.Date => FieldType.Date,
-                RuntimeFieldType.Double => FieldType.Double,
-                RuntimeFieldType.Long => FieldType.Long,
-                RuntimeFieldType.GeoPoint => FieldType.GeoPoint,
-                RuntimeFieldType.Ip => FieldType.Ip,
-                RuntimeFieldType.Keyword => FieldType.Keyword,
-                _ => FieldType.None
-            };
-        }
+        private FieldType GetFieldType(string field, ElasticFieldMapping? mapping) => context.GetFieldType(field, mapping);
 
         private bool IsAnalyzed(string field, ElasticFieldMapping? mapping)
         {
@@ -819,8 +853,12 @@ internal static partial class ElasticsearchQueryBuilder
     {
         return type is FieldType.Byte or FieldType.Short or FieldType.Integer or FieldType.Long or FieldType.Float
             or FieldType.HalfFloat or FieldType.Double or FieldType.ScaledFloat or FieldType.TokenCount
-            or FieldType.Date or FieldType.DateNanos or FieldType.Boolean;
+            or FieldType.Date or FieldType.DateNanos or FieldType.Boolean or FieldType.Ip
+            or FieldType.IntegerRange or FieldType.LongRange or FieldType.FloatRange or FieldType.DoubleRange
+            or FieldType.DateRange or FieldType.IpRange;
     }
+
+    private static bool IsSpatial(FieldType type) => type is FieldType.GeoPoint or FieldType.GeoShape or FieldType.Shape;
 
     /// <summary>
     /// Appends date math rounding to dates that leave out components (<c>2024</c>, <c>2024-01</c>, <c>2024-01-15</c>)
@@ -839,20 +877,49 @@ internal static partial class ElasticsearchQueryBuilder
         };
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^\d{4}(?<month>-\d{2}(?<day>-\d{2})?)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[0-9]{4}(?<month>-[0-9]{2}(?<day>-[0-9]{2})?)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex PartialDate();
 
     private static bool IsValidValue(string value, FieldType fieldType)
     {
         return fieldType switch
         {
-            FieldType.Date or FieldType.DateNanos => DateMath.IsValidExpression(value) || long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _),
+            FieldType.Date or FieldType.DateNanos or FieldType.DateRange => DateMath.IsValidExpression(value) || long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _),
             FieldType.Integer or FieldType.Short or FieldType.Byte or FieldType.Long or FieldType.Float or FieldType.HalfFloat
                 or FieldType.Double or FieldType.ScaledFloat or FieldType.TokenCount
+                or FieldType.IntegerRange or FieldType.LongRange or FieldType.FloatRange or FieldType.DoubleRange
                 => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number),
             FieldType.Boolean => bool.TryParse(value, out _),
+            FieldType.Ip => IsValidIp(value, allowPrefixLength: true),
+            FieldType.IpRange => IsValidIp(value, allowPrefixLength: false),
             _ => true
         };
+    }
+
+    private static bool IsValidRangeBound(string value, FieldType fieldType)
+    {
+        return fieldType == FieldType.Ip ? IsValidIp(value, allowPrefixLength: false) : IsValidValue(value, fieldType);
+    }
+
+    /// <summary>
+    /// Whether Elasticsearch accepts an address, optionally in CIDR notation. <see cref="IPAddress"/> also parses
+    /// shorthand such as <c>10.1</c> and leading zeros, which Elasticsearch rejects.
+    /// </summary>
+    private static bool IsValidIp(string value, bool allowPrefixLength)
+    {
+        int slash = value.IndexOf('/');
+        string address = slash < 0 ? value : value[..slash];
+        if (address.StartsWith('[') || !IPAddress.TryParse(address, out var parsed))
+            return false;
+
+        bool isIPv4 = parsed.AddressFamily == AddressFamily.InterNetwork;
+        if (isIPv4 && !string.Equals(address, parsed.ToString(), StringComparison.Ordinal))
+            return false;
+
+        return slash < 0
+            || allowPrefixLength && !parsed.IsIPv4MappedToIPv6
+                && int.TryParse(value.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int prefixLength)
+                && prefixLength <= (isIPv4 ? 32 : 128);
     }
 
     private static FieldValue GetTypedValue(string value, FieldType fieldType)

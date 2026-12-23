@@ -194,7 +194,7 @@ public class ValidationVisitor : QueryVisitor
         {
             var wildcardFields = result.ReferencedFields.Where(f => f.AsSpan().IndexOfAny('*', '?') >= 0).ToList();
             if (wildcardFields.Count > 0)
-                result.AddError($"Query uses wildcard field name(s) ({string.Join(", ", wildcardFields)}) which are not allowed when field restrictions are configured.", code: QueryErrorCode.FieldNotAllowed);
+                result.AddError($"{result.QueryType} uses wildcard field name(s) ({string.Join(", ", wildcardFields)}) which are not allowed when field restrictions are configured.", code: QueryErrorCode.FieldNotAllowed);
         }
 
         if (options.RestrictedFields.Count > 0)
@@ -204,38 +204,38 @@ public class ValidationVisitor : QueryVisitor
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (restricted.Count > 0)
-                result.AddError($"Query uses field(s) ({string.Join(", ", restricted)}) that are restricted from use.", code: QueryErrorCode.FieldRestricted);
+                result.AddError($"{result.QueryType} uses field(s) ({string.Join(", ", restricted)}) that are restricted from use.", code: QueryErrorCode.FieldRestricted);
         }
 
         if (options.AllowedFields.Count > 0)
         {
             var notAllowed = result.ReferencedFields.Where(f => !MatchesAny(f, options.AllowedFields)).ToList();
             if (notAllowed.Count > 0)
-                result.AddError($"Query uses field(s) ({string.Join(", ", notAllowed)}) that are not allowed to be used.", code: QueryErrorCode.FieldNotAllowed);
+                result.AddError($"{result.QueryType} uses field(s) ({string.Join(", ", notAllowed)}) that are not allowed to be used.", code: QueryErrorCode.FieldNotAllowed);
         }
 
         if (!options.AllowUnresolvedFields && result.HasUnresolvedFields)
-            result.AddError($"Query uses field(s) ({string.Join(", ", result.UnresolvedFields)}) that can't be resolved.", code: QueryErrorCode.UnresolvedField);
+            result.AddError($"{result.QueryType} uses field(s) ({string.Join(", ", result.UnresolvedFields)}) that can't be resolved.", code: QueryErrorCode.UnresolvedField);
 
         if (!options.AllowUnresolvedIncludes && result.HasUnresolvedIncludes)
-            result.AddError($"Query uses include(s) ({string.Join(", ", result.UnresolvedIncludes)}) that can't be resolved.", code: QueryErrorCode.UnresolvedInclude);
+            result.AddError($"{result.QueryType} uses include(s) ({string.Join(", ", result.UnresolvedIncludes)}) that can't be resolved.", code: QueryErrorCode.UnresolvedInclude);
 
         if (options.AllowedOperations.Count > 0 && result.HasOperations)
         {
             var notAllowed = result.Operations.Keys.Where(op => !options.AllowedOperations.Contains(op)).ToList();
             if (notAllowed.Count > 0)
-                result.AddError($"Query uses operation(s) ({string.Join(", ", notAllowed)}) that are not allowed to be used.", code: QueryErrorCode.OperationNotAllowed);
+                result.AddError($"{result.QueryType} uses operation(s) ({string.Join(", ", notAllowed)}) that are not allowed to be used.", code: QueryErrorCode.OperationNotAllowed);
         }
 
         if (options.RestrictedOperations.Count > 0 && result.HasOperations)
         {
             var restricted = result.Operations.Keys.Where(options.RestrictedOperations.Contains).ToList();
             if (restricted.Count > 0)
-                result.AddError($"Query uses operation(s) ({string.Join(", ", restricted)}) that are restricted from use.", code: QueryErrorCode.OperationRestricted);
+                result.AddError($"{result.QueryType} uses operation(s) ({string.Join(", ", restricted)}) that are restricted from use.", code: QueryErrorCode.OperationRestricted);
         }
 
         if (options.AllowedMaxNodeDepth > 0 && result.MaxNodeDepth > options.AllowedMaxNodeDepth)
-            result.AddError($"Query has a node depth {result.MaxNodeDepth} greater than the allowed maximum {options.AllowedMaxNodeDepth}.", code: QueryErrorCode.MaxDepthExceeded);
+            result.AddError($"{result.QueryType} has a node depth {result.MaxNodeDepth} greater than the allowed maximum {options.AllowedMaxNodeDepth}.", code: QueryErrorCode.MaxDepthExceeded);
     }
 
     /// <summary>

@@ -106,4 +106,15 @@ public class DbContextIntegrationTests
 
         Assert.Equal(["Tech Solutions"], companies);
     }
+
+    [Fact]
+    public void AddLuceneQuery_WithoutConfiguration_ReusesParser()
+    {
+        string database = Guid.NewGuid().ToString();
+
+        using var first = CreateContext(database, b => b.AddLuceneQuery());
+        using var second = CreateContext(database, b => b.AddLuceneQuery());
+
+        Assert.Same(first.GetQueryParser(), second.GetQueryParser());
+    }
 }

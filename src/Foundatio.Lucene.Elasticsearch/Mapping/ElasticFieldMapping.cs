@@ -51,6 +51,9 @@ public sealed class ElasticFieldMapping
     /// have to walk the mapping again.
     /// </summary>
     internal MergedProperties? Children { get; }
+
+    /// <summary>Whether this is a key below a <c>flattened</c> field, which <see cref="Property"/> then describes.</summary>
+    internal bool IsFlattenedKey { get; init; }
 }
 
 /// <summary>A name-indexed merged view of the properties at one mapping level.</summary>
@@ -69,12 +72,16 @@ internal sealed class MergedProperties
         {
             _byExactName[node.Name] = node;
             _byIgnoreCaseName.TryAdd(node.Name, node);
+            MaxNameParts = Math.Max(MaxNameParts, node.Name.Count(c => c == '.') + 1);
         }
     }
 
     public int Count => Nodes.Count;
 
     public IReadOnlyList<MergedNode> Nodes { get; }
+
+    /// <summary>The most dot-separated parts in a name. More than one when objects are mapped with <c>subobjects: false</c>.</summary>
+    public int MaxNameParts { get; }
 
     public bool TryGetNode(string name, out MergedNode node)
     {

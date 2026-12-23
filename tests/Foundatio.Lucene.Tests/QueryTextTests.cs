@@ -45,6 +45,11 @@ public class QueryTextTests
     [InlineData("+-!(){}[]^\"~*?:\\/", "\\+\\-\\!\\(\\)\\{\\}\\[\\]\\^\\\"\\~\\*\\?\\:\\\\\\/")]
     [InlineData("a&&b||c", "a\\&\\&b\\|\\|c")]
     [InlineData("tab\there", "tab\\\there")]
+    [InlineData(">=5", "\\>=5")]
+    [InlineData("<b>", "\\<b\\>")]
+    [InlineData("a\u00a0b", "a\\\u00a0b")]
+    [InlineData("AND", "\\AND")]
+    [InlineData("ANDY", "ANDY")]
     [InlineData("", "")]
     public void Escape_Text_EscapesSpecialCharacters(string input, string expected)
     {
@@ -81,6 +86,13 @@ public class QueryTextTests
     [InlineData("^caret~tilde")]
     [InlineData("2024-01-01T10:30:00Z")]
     [InlineData("ünïcödé")]
+    [InlineData(">=0")]
+    [InlineData("<0")]
+    [InlineData("AND")]
+    [InlineData("OR")]
+    [InlineData("NOT")]
+    [InlineData("no\u00a0break")]
+    [InlineData("line\u2028separator")]
     public void Escape_ThenParseAsFieldValue_RoundTripsLiteralValue(string value)
     {
         // Act

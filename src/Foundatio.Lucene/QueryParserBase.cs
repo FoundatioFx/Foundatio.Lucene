@@ -20,6 +20,8 @@ namespace Foundatio.Lucene;
 /// <typeparam name="TContext">The provider's visitor context type.</typeparam>
 public abstract class QueryParserBase<TContext> where TContext : QueryVisitorContext
 {
+    private const string ResolvedFieldsKey = "@ResolvedFields";
+
     /// <summary>
     /// Creates the engine for the specified configuration.
     /// </summary>
@@ -150,11 +152,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         var document = ParseExpression(sort, context);
         var fields = SortExpression.FromDocument(document, result);
         foreach (var field in fields)
-        {
-            field.Field = ResolveField(field.OriginalField, context);
-            result.ReferencedFields.Add(field.OriginalField);
-            result.ResolvedFields.Add(field.Field);
-        }
+            field.Field = QueryValidator.ResolveField(field.OriginalField, context);
 
         ValidationVisitor.ApplyRestrictions(context);
         var options = context.ValidationOptions;
@@ -200,7 +198,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
 
         var document = ParseExpression(aggregations, context);
         var expressions = AggregationExpressionParser.FromDocument(document, result);
-        ResolveAggregationFields(expressions, context, result);
+        QueryValidator.ResolveAggregations(expressions, context);
         ValidationVisitor.ApplyRestrictions(context);
 
         result.ThrowIfInvalid();
@@ -246,26 +244,9 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
             result.AddError(error.Message, error.Position, error.Code);
 
         result.ThrowIfInvalid();
-        var document = IncludeVisitor.Instance.Accept(parsed.Document, context);
         var visitor = context.QueryType == QueryType.Sort ? BaseConfiguration.SortVisitor : BaseConfiguration.AggregationVisitor;
-        return visitor.Accept(document, context) as QueryDocument
+        return visitor.Accept(parsed.Document, context) as QueryDocument
             ?? throw new InvalidOperationException("A visitor replaced the expression document with a different node type.");
-    }
-
-    private static void ResolveAggregationFields(List<AggregationExpression> aggregations, TContext context, QueryValidationResult result)
-    {
-        foreach (var aggregation in aggregations)
-        {
-            result.AddOperation(aggregation.Type, aggregation.OriginalField);
-            if (aggregation.OriginalField.Length > 0 && aggregation.OriginalField != "_")
-            {
-                aggregation.Field = ResolveField(aggregation.OriginalField, context);
-                result.ReferencedFields.Add(aggregation.OriginalField);
-                result.ResolvedFields.Add(aggregation.Field);
-            }
-
-            ResolveAggregationFields(aggregation.Aggregations, context, result);
-        }
     }
 
     private static void CollectAggregationFields(List<AggregationExpression> aggregations, HashSet<string> fields)
@@ -276,14 +257,6 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
                 fields.Add(aggregation.OriginalField);
             CollectAggregationFields(aggregation.Aggregations, fields);
         }
-    }
-
-    private static string ResolveField(string field, TContext context)
-    {
-        if (!FieldResolverQueryVisitor.TryResolveField(field, context, out string resolved))
-            context.ValidationResult.UnresolvedFields.Add(field);
-
-        return resolved;
     }
 
     private static Dictionary<string, string> ResolveFields(IEnumerable<string> fields, TContext context)
@@ -326,7 +299,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         }
 
         int includeExpansions = 0;
-        if (context.DefaultFields is { Length: > 0 } defaultFields && UsesDefaultFields(document, context, hasField: false, depth: 0, ref includeExpansions))
+        if (context.DefaultFields is { Length: > 0 } defaultFields && UsesDefaultFields(document, context, hasField: false, depth: 0, groupDepth: 0, ref includeExpansions))
             fields.UnionWith(defaultFields);
 
         await ResolveFieldsAsync(fields, context, cancellationToken).ConfigureAwait(false);
@@ -371,13 +344,16 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         if (resolver is null && context.Includes is null)
             return documents;
 
-        var options = context.ValidationOptions ?? QueryValidationOptions.Default;
-        var includes = context.Includes is { } existing
-            ? new Dictionary<string, string>(existing.ToDictionary(p => p.Key, p => p.Value), StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pending = new List<string>();
         CollectIncludeNames(document, type, context, pending);
+        if (pending.Count == 0)
+            return documents;
+
+        var options = context.ValidationOptions ?? QueryValidationOptions.Default;
+        var includes = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, text) in context.Includes ?? includes)
+            includes[name] = text;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
 
         int fetched = 0;
         for (int depth = 0; depth < options.MaxIncludeDepth && pending.Count > 0; depth++)
@@ -385,7 +361,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
             var level = pending.Where(seen.Add).ToList();
             pending = [];
 
-            var missing = resolver is null ? [] : level.Where(name => !includes.ContainsKey(name)).ToList();
+            var missing = resolver is null ? [] : level.Where(name => !IncludeVisitor.TryFindInclude(includes, name, out _, out _)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             fetched += missing.Count;
             if (fetched > options.MaxIncludeExpansions)
                 break;
@@ -404,10 +380,15 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
 
             foreach (string name in level)
             {
-                if (!includes.TryGetValue(name, out string? text) || string.IsNullOrWhiteSpace(text))
+                if (!IncludeVisitor.TryFindInclude(includes, name, out _, out string? text) || string.IsNullOrWhiteSpace(text))
                     continue;
 
+                // Stored under the name as written too, so later lookups match it exactly.
+                includes[name] = text;
                 var parsed = LuceneQuery.Parse(text, context.ParserOptions);
+                if (!parsed.IsSuccess)
+                    continue;
+
                 documents.Add(parsed.Document);
                 CollectIncludeNames(parsed.Document, type, context, pending);
             }
@@ -424,7 +405,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         {
             return (name, await resolver(name, context, cancellationToken).ConfigureAwait(false), null);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return (name, null, $"Error in include resolver callback when resolving include ({name}): {ex.Message}");
         }
@@ -465,20 +446,20 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         }
     }
 
-    private static bool UsesDefaultFields(QueryNode? node, TContext context, bool hasField, int depth, ref int includeExpansions)
+    private static bool UsesDefaultFields(QueryNode? node, TContext context, bool hasField, int depth, int groupDepth, ref int includeExpansions)
     {
         switch (node)
         {
             case QueryDocument document:
-                return UsesDefaultFields(document.Query, context, hasField, depth, ref includeExpansions);
+                return UsesDefaultFields(document.Query, context, hasField, depth, groupDepth, ref includeExpansions);
             case GroupNode group:
-                return UsesDefaultFields(group.Query, context, hasField, depth, ref includeExpansions);
+                return groupDepth < context.ParserOptions.MaxDepth && UsesDefaultFields(group.Query, context, hasField, depth, groupDepth + 1, ref includeExpansions);
             case NotNode not:
-                return UsesDefaultFields(not.Query, context, hasField, depth, ref includeExpansions);
+                return UsesDefaultFields(not.Query, context, hasField, depth, groupDepth, ref includeExpansions);
             case BooleanQueryNode boolean:
                 foreach (var clause in boolean.Clauses)
                 {
-                    if (UsesDefaultFields(clause.Query, context, hasField, depth, ref includeExpansions))
+                    if (UsesDefaultFields(clause.Query, context, hasField, depth, groupDepth, ref includeExpansions))
                         return true;
                 }
                 return false;
@@ -491,9 +472,10 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
                     || ++includeExpansions > (context.ValidationOptions ?? QueryValidationOptions.Default).MaxIncludeExpansions)
                     return false;
 
-                return UsesDefaultFields(LuceneQuery.Parse(text, context.ParserOptions).Document, context, hasField, depth + 1, ref includeExpansions);
+                return LuceneQuery.Parse(text, context.ParserOptions) is { IsSuccess: true } parsed
+                    && UsesDefaultFields(parsed.Document, context, hasField, depth + 1, groupDepth + 1, ref includeExpansions);
             case FieldQueryNode field:
-                return UsesDefaultFields(field.Query, context, hasField: true, depth, ref includeExpansions);
+                return UsesDefaultFields(field.Query, context, hasField: true, depth, groupDepth, ref includeExpansions);
             case TermNode or PhraseNode or RegexNode or RangeNode:
                 return !hasField;
             default:
@@ -514,13 +496,24 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
             {
                 return (Name: name, Resolved: await resolver(name, context, cancellationToken).ConfigureAwait(false), Error: (string?)null);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 return (Name: name, Resolved: (string?)null, Error: $"Error in field resolver callback when resolving field ({name}): {ex.Message}");
             }
         })).ConfigureAwait(false);
 
-        var resolved = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        // A reused context keeps one resolver, so the resolvers wrapped around it (such as mapping lookups) still apply.
+        var resolved = context.GetValue<Dictionary<string, string?>>(ResolvedFieldsKey);
+        if (resolved is null)
+        {
+            resolved = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            context.SetValue(ResolvedFieldsKey, resolved);
+            var previous = context.FieldResolver;
+            context.FieldResolver = (field, ctx) => resolved.TryGetValue(field, out string? value) && value is not null
+                ? value
+                : previous?.Invoke(field, ctx);
+        }
+
         foreach (var (name, value, error) in results)
         {
             if (error is not null)
@@ -528,10 +521,5 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
 
             resolved[name] = value;
         }
-
-        var previous = context.FieldResolver;
-        context.FieldResolver = (field, ctx) => resolved.TryGetValue(field, out string? value) && value is not null
-            ? value
-            : previous?.Invoke(field, ctx);
     }
 }

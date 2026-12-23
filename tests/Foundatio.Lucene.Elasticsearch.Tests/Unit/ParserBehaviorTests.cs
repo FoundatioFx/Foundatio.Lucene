@@ -2,6 +2,7 @@ using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 using Foundatio.Lucene.Ast;
 using Foundatio.Lucene.Elasticsearch.Tests.Utility;
+using Foundatio.Lucene.Visitors;
 
 namespace Foundatio.Lucene.Elasticsearch.Tests.Unit;
 
@@ -234,5 +235,18 @@ public class ParserBehaviorTests
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parser.BuildQueryAsync("@include:slow", cancellationToken: cancellation.Token).AsTask());
+    }
+
+    [Fact]
+    public void TryBuildQuery_WhenVisitorThrowsUnexpectedException_DoesNotHideIt()
+    {
+        var parser = TestMapping.CreateParser(c => c.AddVisitor(new ThrowingVisitor()));
+
+        Assert.Throws<InvalidCastException>(() => parser.TryBuildQuery("keyword:x"));
+    }
+
+    private sealed class ThrowingVisitor : QueryVisitor
+    {
+        protected override QueryNode Visit(TermNode node, IQueryVisitorContext context) => throw new InvalidCastException();
     }
 }

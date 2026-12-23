@@ -163,4 +163,27 @@ public class SecurityTests : IDisposable
         Assert.Contains("[e].[Name] = @", where);
         Assert.DoesNotContain("1=1", where);
     }
+
+    [Theory]
+    [InlineData("name:\"a \\\"b\"~2", "Proximity queries (\"a \\\"b\"~2)")]
+    [InlineData("name:John~2", "Fuzzy queries (John~2)")]
+    [InlineData("age:3*", "Wildcard queries (3*)")]
+    public void BuildFilter_WithUnsupportedSyntax_QuotesTheQueryAsWritten(string query, string message)
+    {
+        var ex = Assert.Throws<QueryValidationException>(() => _db.Employees.Where(query, new EntityFrameworkQueryParser()));
+
+        Assert.Contains(message, ex.Message);
+    }
+
+    [Fact]
+    public void BuildFilter_WithNegatedRegex_KeepsRowsWithoutAValue()
+    {
+        using var db = SampleData.CreateOfflineSqlServer();
+        var startsWith = typeof(string).GetMethod(nameof(string.StartsWith), [typeof(string)])!;
+        var parser = new EntityFrameworkQueryParser(c => c.UseRegex((field, pattern) => Expression.Call(field, startsWith, pattern)));
+
+        string filter = parser.BuildFilter<TypeSample>("-text:/a/", new EntityFrameworkQueryOptions { Model = db.Model }).ToString();
+
+        Assert.Contains("Not(((e.Text != null) AndAlso ", filter);
+    }
 }
