@@ -263,6 +263,44 @@ public sealed class SearchIntegrationTests(ElasticsearchFixture fixture)
         Assert.Equal(expected, await fixture.GetMatchingIdsAsync(SearchData.Index, result, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task BuildQuery_WithNumbersOutsideFieldType_AcceptsWhatElasticsearchAccepts()
+    {
+        const string index = "numeric-limits";
+        var mapping = new TypeMapping
+        {
+            Properties = new Properties
+            {
+                { "byte", new ByteNumberProperty() }, { "short", new ShortNumberProperty() }, { "integer", new IntegerNumberProperty() },
+                { "long", new LongNumberProperty() }, { "float", new FloatNumberProperty() }, { "half", new HalfFloatNumberProperty() },
+                { "tokens", new TokenCountProperty { Analyzer = "standard" } }, { "integerRange", new IntegerRangeProperty() },
+                { "longRange", new LongRangeProperty() }, { "floatRange", new FloatRangeProperty() }
+            }
+        };
+        await fixture.CreateIndexAsync(index, mapping, [new { id = "1", integer = 1 }]);
+        var parser = new ElasticsearchQueryParser(c => c.UseMappings(mapping));
+
+        string[] fields = ["byte", "short", "integer", "long", "float", "half", "tokens", "integerRange", "longRange", "floatRange"];
+        string[] values = ["1", "1.5", "1.0", "1e3", "999", "99999", "2147483647", "2147483648", "9223372036854775807", "9223372036854775808", "1e39", "1e100"];
+        var checks = fields.SelectMany(f => values, (f, v) => (Field: f, Value: v)).SelectMany(x => (IEnumerable<(string Query, Query Raw)>)
+        [
+            ($"{x.Field}:{x.Value}", new TermQuery(x.Field, x.Value)),
+            ($"{x.Field}:<={x.Value}", new TermRangeQuery(x.Field) { Lte = x.Value })
+        ]);
+
+        var differences = new List<string>();
+        foreach (var (query, raw) in checks)
+        {
+            var expected = await fixture.SearchAsync<object>(index, raw, cancellationToken: TestContext.Current.CancellationToken);
+            var built = parser.TryBuildQuery(query);
+            bool accepted = built.IsSuccess && (await fixture.SearchAsync<object>(index, built.Value, cancellationToken: TestContext.Current.CancellationToken)).IsValidResponse;
+            if (built.IsSuccess != expected.IsValidResponse || accepted != expected.IsValidResponse)
+                differences.Add($"{query}: Elasticsearch {(expected.IsValidResponse ? "accepts" : "rejects")} it, built: {built.IsSuccess}, accepted: {accepted}");
+        }
+
+        Assert.True(differences.Count == 0, string.Join(Environment.NewLine, differences));
+    }
+
     private static ElasticsearchQueryParser CreateParser(Action<ElasticsearchQueryParserConfiguration>? configure = null) => new(c =>
     {
         c.UseMappings(SearchData.Mapping);

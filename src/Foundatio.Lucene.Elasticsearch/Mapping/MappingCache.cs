@@ -489,11 +489,12 @@ internal sealed class MappingSnapshot
 
     /// <summary>
     /// Memoizes successful resolutions by canonical path, which keeps the cache bounded by the mapping itself no
-    /// matter how many distinct spellings callers ask for. Unknown names are caller controlled and stay uncached.
+    /// matter how many distinct spellings callers ask for. Unknown names and keys of <c>flattened</c> fields are
+    /// caller controlled and stay uncached.
     /// </summary>
     public void CacheField(ElasticFieldMapping mapping)
     {
-        if (mapping.Found)
+        if (mapping is { Found: true, IsFlattenedKey: false })
             _fields.TryAdd(mapping.FullPath, mapping);
     }
 }

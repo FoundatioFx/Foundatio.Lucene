@@ -614,6 +614,7 @@ public class TermTranslationTests
     [InlineData("ip:10.*")]
     [InlineData("intRange:abc")]
     [InlineData("intRange:5*")]
+    [InlineData("intRange:3000000000")]
     [InlineData("number:1*")]
     [InlineData("bool:t*")]
     [InlineData("labels.team:c*e")]

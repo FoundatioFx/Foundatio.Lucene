@@ -885,9 +885,12 @@ internal static partial class ElasticsearchQueryBuilder
         return fieldType switch
         {
             FieldType.Date or FieldType.DateNanos or FieldType.DateRange => DateMath.IsValidExpression(value) || long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _),
+            FieldType.IntegerRange => IsInRange(value, int.MinValue, int.MaxValue, allowFraction: false),
+            FieldType.LongRange => IsInRange(value, long.MinValue, long.MaxValue, allowFraction: false),
+            FieldType.FloatRange => float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float number) && float.IsFinite(number),
             FieldType.Integer or FieldType.Short or FieldType.Byte or FieldType.Long or FieldType.Float or FieldType.HalfFloat
                 or FieldType.Double or FieldType.ScaledFloat or FieldType.TokenCount
-                or FieldType.IntegerRange or FieldType.LongRange or FieldType.FloatRange or FieldType.DoubleRange
+                or FieldType.DoubleRange
                 => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number),
             FieldType.Boolean => bool.TryParse(value, out _),
             FieldType.Ip => IsValidIp(value, allowPrefixLength: true),
@@ -898,7 +901,21 @@ internal static partial class ElasticsearchQueryBuilder
 
     private static bool IsValidRangeBound(string value, FieldType fieldType)
     {
-        return fieldType == FieldType.Ip ? IsValidIp(value, allowPrefixLength: false) : IsValidValue(value, fieldType);
+        return fieldType switch
+        {
+            FieldType.Ip => IsValidIp(value, allowPrefixLength: false),
+            // Elasticsearch rejects bounds an integer can't hold, but matches nothing for such a term. It reads the
+            // bounds of the smaller types as integers.
+            FieldType.Integer or FieldType.Short or FieldType.Byte or FieldType.TokenCount => IsInRange(value, int.MinValue, int.MaxValue),
+            FieldType.Long => IsInRange(value, long.MinValue, long.MaxValue),
+            _ => IsValidValue(value, fieldType)
+        };
+    }
+
+    private static bool IsInRange(string value, long min, long max, bool allowFraction = true)
+    {
+        return decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal number)
+            && number >= min && number <= max && (allowFraction || decimal.IsInteger(number));
     }
 
     /// <summary>

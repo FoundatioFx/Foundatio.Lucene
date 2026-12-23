@@ -646,6 +646,31 @@ public class QueryParserBaseTests
     }
 
     [Fact]
+    public async Task ProcessQueryAsync_ConfiguredIncludesFanOutBomb_IsBounded()
+    {
+        // Arrange
+        var includes = Enumerable.Range(0, 9).ToDictionary(i => $"l{i}", i => $"field{i}:1 OR " + string.Join(" OR ", Enumerable.Repeat($"@include:l{i + 1}", 10)));
+        includes["l9"] = "leaf:1";
+        int calls = 0;
+        var parser = new TestQueryParser(new TestQueryParserConfiguration
+        {
+            Includes = includes,
+            AsyncFieldResolver = (_, _, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                return ValueTask.FromResult<string?>(null);
+            }
+        });
+
+        // Act
+        var exception = await Assert.ThrowsAsync<QueryValidationException>(async () => await parser.ProcessAsync("@include:l0", parser.CreateContext(), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.InRange(calls, 0, includes.Count);
+        Assert.Contains(exception.Errors, e => e.Message.Contains("include", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task ProcessQueryAsync_Cancelled_ThrowsOperationCanceledException()
     {
         // Arrange

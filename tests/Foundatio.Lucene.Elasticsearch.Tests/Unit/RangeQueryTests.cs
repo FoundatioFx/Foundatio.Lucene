@@ -33,6 +33,23 @@ public class RangeQueryTests
         ElasticAssert.Json(expected, result);
     }
 
+    [Theory]
+    [InlineData("number:<3000000000")]
+    [InlineData("number:[-1e100 TO 5]")]
+    [InlineData("long:<9223372036854775808")]
+    public void BuildQuery_WithRangeBoundOutsideIntegerType_ThrowsForExplicitFieldAndSkipsDefaultField(string query)
+    {
+        string range = query[(query.IndexOf(':') + 1)..];
+        var parser = TestMapping.CreateScoringParser(c => c.DefaultFields = [query[..query.IndexOf(':')], "double"]);
+
+        var exception = Assert.Throws<QueryValidationException>(() => parser.BuildQuery(query));
+        string json = ElasticAssert.Serialize(parser.BuildQuery(range));
+
+        Assert.Contains("not a valid range bound", exception.Message);
+        Assert.Contains("\"double\"", json);
+        Assert.DoesNotContain(query[..query.IndexOf(':')], json);
+    }
+
     [Fact]
     public void BuildQuery_WithRangeOrTerm_CombinesWithShould()
     {

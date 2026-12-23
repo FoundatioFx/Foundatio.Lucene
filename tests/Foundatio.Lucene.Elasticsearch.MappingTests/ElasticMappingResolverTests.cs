@@ -854,6 +854,18 @@ public class ElasticMappingResolverTests(ITestOutputHelper output) : MappingTest
         public string? Summary { get; set; }
     }
 
+    [Fact]
+    public void GetMapping_WithFlattenedKey_IsNotCached()
+    {
+        // Arrange
+        using var resolver = new ElasticMappingResolver(new TypeMapping { Properties = CreateProperties(("labels", new FlattenedProperty())) }, Inferrer);
+
+        // Act & Assert - callers choose the keys, so caching them would grow without bound.
+        Assert.Same(resolver.GetMapping("labels"), resolver.GetMapping("labels"));
+        Assert.True(resolver.GetMapping("labels.key1").Found);
+        Assert.NotSame(resolver.GetMapping("labels.key1"), resolver.GetMapping("labels.key1"));
+    }
+
     [Theory]
     [InlineData("metrics.cpu.load", "metrics.cpu.load", typeof(IntegerNumberProperty))]
     [InlineData("METRICS.CPU.LOAD", "metrics.cpu.load", typeof(IntegerNumberProperty))]

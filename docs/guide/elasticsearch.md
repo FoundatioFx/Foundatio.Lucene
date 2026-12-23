@@ -65,7 +65,7 @@ Some field types support only part of this. These are validation errors, because
 - Prefixes, wildcards, regex, fuzzy, and phrase slop on numeric, date, boolean, IP, and range fields.
 - Wildcards (other than a prefix), regex, and fuzzy on a key of a `flattened` field, such as `labels.team`.
 - Text on `geo_shape` and `shape` fields.
-- Values that don't fit the field's type, such as `count:abc` or `ip:localhost`. IP fields accept addresses and, outside ranges, CIDR blocks (`ip:"10.0.0.0/8"`).
+- Values that don't fit the field's type, such as `count:abc` or `ip:localhost`, and range bounds an integer field can't hold (`count:<3000000000`; as an exact value it matches nothing). IP fields accept addresses and, outside ranges, CIDR blocks (`ip:"10.0.0.0/8"`).
 
 `match_only_text` and `search_as_you_type` fields are analyzed text, like `text`.
 
