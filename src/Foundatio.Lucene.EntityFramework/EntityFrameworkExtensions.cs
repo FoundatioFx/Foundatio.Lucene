@@ -64,16 +64,16 @@ public static class EntityFrameworkExtensions
     }
 
     /// <summary>
-    /// Orders <paramref name="source"/> by a sort expression such as <c>-created +name</c>.
+    /// Orders <paramref name="source"/> by a sort expression such as <c>-created +name</c>. A null or blank sort leaves
+    /// the order unchanged.
     /// </summary>
-    /// <exception cref="QueryValidationException">The sort expression is empty or invalid.</exception>
-    public static IOrderedQueryable<T> OrderBy<T>(this IQueryable<T> source, string sort, EntityFrameworkQueryParser parser, EntityFrameworkQueryOptions? options = null) where T : class
+    /// <exception cref="QueryValidationException">The sort expression is invalid.</exception>
+    public static IOrderedQueryable<T> OrderBy<T>(this IQueryable<T> source, string? sort, EntityFrameworkQueryParser parser, EntityFrameworkQueryOptions? options = null) where T : class
     {
         ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(sort);
         ArgumentNullException.ThrowIfNull(parser);
 
-        return parser.BuildSort<T>(GetEntityType(source, parser, options), sort, options).Apply(source);
+        return parser.BuildSort<T>(GetEntityType(source, parser, options), sort ?? "", options).Apply(source);
     }
 
     /// <summary>

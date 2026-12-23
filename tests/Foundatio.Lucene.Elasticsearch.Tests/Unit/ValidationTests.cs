@@ -219,14 +219,27 @@ public class ValidationTests
     [InlineData("number:abc")]
     [InlineData("text:value~9")]
     [InlineData("date:[2024 TO *]^2")]
-    public void ValidateQuery_WithBuildTimeError_ReturnsValidResultBecauseBuildIsNotRun(string query)
+    [InlineData("keyword:x OR (text:y number:abc)")]
+    public async Task ValidateQuery_WithBuildTimeError_ReportsSameErrorsAsBuild(string query)
     {
         var parser = TestMapping.CreateParser();
 
         var validation = parser.ValidateQuery(query);
+        var asyncValidation = await parser.ValidateQueryAsync(query, cancellationToken: TestContext.Current.CancellationToken);
+        var exception = Assert.Throws<QueryValidationException>(() => parser.BuildQuery(query));
 
-        Assert.True(validation.IsValid);
-        Assert.Throws<QueryValidationException>(() => parser.BuildQuery(query));
+        Assert.False(validation.IsValid);
+        Assert.Equal(exception.Errors, validation.ValidationErrors);
+        Assert.Equal(exception.Errors, asyncValidation.ValidationErrors);
+    }
+
+    [Fact]
+    public Task ValidateQuery_WithBuildTimeErrorAndShouldThrow_ThrowsValidationException()
+    {
+        var parser = TestMapping.CreateParser(c => c.ValidationOptions = new QueryValidationOptions { ShouldThrow = true });
+
+        Assert.Throws<QueryValidationException>(() => parser.ValidateQuery("number:abc"));
+        return Assert.ThrowsAsync<QueryValidationException>(() => parser.ValidateQueryAsync("number:abc", cancellationToken: TestContext.Current.CancellationToken).AsTask());
     }
 
     [Fact]

@@ -222,4 +222,4 @@ A visitor can replace the query generated for a node with `node.SetQuery(query)`
 
 ## Errors
 
-`BuildQuery` throws `QueryValidationException` for syntax errors and invalid queries. `TryBuildQuery` and `TryBuildQueryAsync` return a `QueryResult<Query>` instead. `ValidateQuery`, `ValidateAggregations`, and `ValidateSort` (and their `Async` versions) validate without building, including mapping-based field resolution, and `Parse`/`ParseAsync` return the processed query tree.
+`BuildQuery` throws `QueryValidationException` for syntax errors and invalid queries. `BuildAggregations`, `BuildSort`, and `BuildSearch` do the same. Each has a `TryBuild*` version (`TryBuildQuery`, `TryBuildSearchAsync`, ...) that returns a `QueryResult<T>` instead. `ValidateQuery`, `ValidateAggregations`, and `ValidateSort` (and their `Async` versions) report the same problems without throwing (unless `ShouldThrow` is set), including values that don't fit their field's type, and `Parse`/`ParseAsync` return the processed query tree.

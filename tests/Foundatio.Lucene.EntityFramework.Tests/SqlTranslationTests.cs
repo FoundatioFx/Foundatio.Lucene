@@ -212,6 +212,13 @@ public partial class SqlTranslationTests : IDisposable
     }
 
     [Fact]
+    public void OrderBy_WithBlankSort_AddsNoOrdering()
+    {
+        Assert.DoesNotContain("ORDER BY", _db.Employees.OrderBy("", _parser).ToSql());
+        Assert.EndsWith("ORDER BY [e].[Name]", _db.Employees.OrderBy(e => e.Name).Where(e => e.Age > 1).OrderBy("", _parser).ToSql().TrimEnd());
+    }
+
+    [Fact]
     public void BuildSort_WithFields_TranslatesToOrderBy()
     {
         string sql = _db.Employees.OrderBy("-salary company.name +name", _parser).ToSql();

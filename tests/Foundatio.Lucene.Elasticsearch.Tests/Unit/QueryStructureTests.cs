@@ -308,6 +308,31 @@ public class QueryStructureTests
     }
 
     [Fact]
+    public async Task TryBuild_WithAggregationsSortOrSearch_ReturnsValueOrFailure()
+    {
+        var parser = TestMapping.CreateParser();
+        var token = TestContext.Current.CancellationToken;
+
+        Assert.Single(parser.TryBuildAggregations("terms:keyword").Value);
+        Assert.Single((await parser.TryBuildAggregationsAsync("terms:keyword", cancellationToken: token)).Value);
+        Assert.Single(parser.TryBuildSort("-keyword").Value);
+        Assert.Single((await parser.TryBuildSortAsync("-keyword", cancellationToken: token)).Value);
+        Assert.NotNull(parser.TryBuildSearch("number:5", "terms:keyword", "-keyword").Value.Query);
+        Assert.NotNull((await parser.TryBuildSearchAsync("number:5", "terms:keyword", "-keyword", cancellationToken: token)).Value.Query);
+
+        QueryException?[] errors =
+        [
+            parser.TryBuildAggregations("foo:keyword").Error,
+            (await parser.TryBuildAggregationsAsync("foo:keyword", cancellationToken: token)).Error,
+            parser.TryBuildSort("!keyword").Error,
+            (await parser.TryBuildSortAsync("!keyword", cancellationToken: token)).Error,
+            parser.TryBuildSearch("number:5", sort: "!keyword").Error,
+            (await parser.TryBuildSearchAsync("number:abc", "terms:keyword", cancellationToken: token)).Error
+        ];
+        Assert.All(errors, e => Assert.IsType<QueryValidationException>(e));
+    }
+
+    [Fact]
     public async Task TryBuildQueryAsync_WithSyntaxError_ReturnsFailure()
     {
         var parser = TestMapping.CreateParser();

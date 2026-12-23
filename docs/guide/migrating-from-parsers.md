@@ -135,7 +135,8 @@ Most queries behave exactly as before. These are the intentional differences, mo
 | `node.SetQuery(...)` on a group | the custom query was combined with the group's children | the custom query replaces the group's query |
 | Terms aggregation `@field_type` meta on a text field | `text` for `terms:title`, `keyword` for `terms:(title)` | the type of the field that's aggregated (`keyword` for the keyword sub-field) in both forms |
 | Syntax errors in provider methods | `QueryValidationException` | `QueryValidationException`, as before, with each syntax error's position and parse error code |
-| A `null` query, sort, or aggregation string | treated as empty | `ArgumentNullException` (the EF `Where(query, parser)` extension still treats null or blank as no filter) |
+| A `null` query, sort, or aggregation string | treated as empty | `ArgumentNullException` (the EF `Where(query, parser)` and `OrderBy(sort, parser)` extensions still treat null or blank as no filter or sort) |
+| `NestedPathResolver` | static helper class | `resolver.GetMapping(field, followAlias: true)` has the `NestedPath` and `NestedPathChain` |
 
 The syntax itself is a superset, except for boosts on `*` (`title:*^2`, which is a syntax error): everything else Foundatio.Parsers accepted is accepted, and a few things it rejected now work, such as unquoted times in values (`time:10:30:00`) and escaping any character. In a field group a number before a colon starts a time, so a field with a numeric name needs a backslash there: `obj:(\404:x)`.
 

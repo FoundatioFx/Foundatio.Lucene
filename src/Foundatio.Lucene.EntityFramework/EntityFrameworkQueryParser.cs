@@ -342,9 +342,10 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
 
     /// <summary>
     /// Builds a sort for <typeparamref name="T"/> from a sort expression such as <c>-created +name</c> or
-    /// <c>created:desc name</c>. Sort fields must be scalar fields reached through reference navigations only.
+    /// <c>created:desc name</c>. Sort fields must be scalar fields reached through reference navigations only. A blank
+    /// expression builds a sort without fields, which leaves the order of a query unchanged.
     /// </summary>
-    /// <exception cref="QueryValidationException">The sort expression is empty or invalid.</exception>
+    /// <exception cref="QueryValidationException">The sort expression is invalid.</exception>
     public EntityFrameworkSort<T> BuildSort<T>(string sort, EntityFrameworkQueryOptions? options = null) where T : class
     {
         return BuildSort<T>(GetEntityType(typeof(T), options), sort, options);
@@ -365,6 +366,37 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
         var context = CreateContext(GetEntityType(typeof(T), options), options);
         var fields = await ProcessSortAsync(sort, context, cancellationToken).ConfigureAwait(false);
         return CreateSort<T>(fields, context);
+    }
+
+    /// <summary>
+    /// Builds a sort, returning a failed result instead of throwing when the sort expression is invalid.
+    /// </summary>
+    public QueryResult<EntityFrameworkSort<T>> TryBuildSort<T>(string sort, EntityFrameworkQueryOptions? options = null) where T : class
+    {
+        try
+        {
+            return QueryResult<EntityFrameworkSort<T>>.Success(BuildSort<T>(sort, options));
+        }
+        catch (QueryException ex)
+        {
+            return QueryResult<EntityFrameworkSort<T>>.Failure(ex);
+        }
+    }
+
+    /// <summary>
+    /// Builds a sort, first running the asynchronous resolution phase, returning a failed result instead of throwing
+    /// when the sort expression is invalid.
+    /// </summary>
+    public async ValueTask<QueryResult<EntityFrameworkSort<T>>> TryBuildSortAsync<T>(string sort, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default) where T : class
+    {
+        try
+        {
+            return QueryResult<EntityFrameworkSort<T>>.Success(await BuildSortAsync<T>(sort, options, cancellationToken).ConfigureAwait(false));
+        }
+        catch (QueryException ex)
+        {
+            return QueryResult<EntityFrameworkSort<T>>.Failure(ex);
+        }
     }
 
     /// <summary>
@@ -397,9 +429,6 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     {
         var result = context.ValidationResult;
         context.ApplyColumnRestrictions();
-        if (fields.Count == 0)
-            result.AddError("The sort expression must contain at least one field.");
-
         var keys = new SortKey[fields.Count];
         for (int i = 0; i < fields.Count; i++)
         {

@@ -540,28 +540,6 @@ public class ElasticMappingResolverTests(ITestOutputHelper output) : MappingTest
         Assert.Null(plain.NestedPath);
     }
 
-    [Fact]
-    public void NestedPathResolver_WithNestedField_ReturnsDeepestPathAndChain()
-    {
-        // Arrange
-        var mapping = new TypeMapping
-        {
-            Properties = CreateProperties(("children", new NestedProperty
-            {
-                Properties = CreateProperties(("grand", new NestedProperty { Properties = CreateProperties(("name", new KeywordProperty())) }))
-            }), ("plain", new KeywordProperty()))
-        };
-        using var resolver = new ElasticMappingResolver(mapping, Inferrer, logger: Logger);
-
-        // Act & Assert
-        Assert.Equal("children.grand", NestedPathResolver.GetDeepestNestedPath("Children.Grand.name", resolver));
-        Assert.Equal("children.grand", NestedPathResolver.GetDeepestNestedPath("children.grand.missing", resolver));
-        Assert.Null(NestedPathResolver.GetDeepestNestedPath("plain", resolver));
-        Assert.Equal(["children", "children.grand"], NestedPathResolver.GetNestedPathChain("children.grand", resolver));
-        Assert.Equal(["unknown"], NestedPathResolver.GetNestedPathChain("unknown", resolver));
-        Assert.Equal("nested_children", NestedPathResolver.GetNestedAggName("children"));
-    }
-
     [Theory]
     [InlineData("text", true)]
     [InlineData("text-not-indexed", false)]

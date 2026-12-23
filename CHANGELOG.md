@@ -110,7 +110,9 @@ changes from Foundatio.Parsers.
   modifier, and geo distance sorts (`location:"51.5,-0.12"`).
 - `node.SetSort(...)` and `node.SetAggregation(...)` let visitors supply custom sorts and aggregations, including
   aggregation types the provider doesn't know.
-- `ValidateSortAsync` and `ValidateAggregationsAsync` for parsers with asynchronous resolvers.
+- `ValidateSortAsync` and `ValidateAggregationsAsync` for parsers with asynchronous resolvers. `ValidateQuery` reports
+  everything `BuildQuery` rejects, including values that don't fit their field's type.
+- `TryBuildAggregations`, `TryBuildSort`, and `TryBuildSearch` (and `Async` versions), like `TryBuildQuery`.
 - A bare `*` in a field group (`title:(*)`) is an `exists` query on the field, and date histograms report the time
   zone they use (explicit or default) in `@timezone` meta; terms aggregations report the aggregated field's type.
 - `BuildSearch`/`BuildSearchAsync` build a query, aggregations, and sort together and apply them to a search request.
@@ -121,7 +123,8 @@ changes from Foundatio.Parsers.
 - Rebuilt on the shared engine: field maps, includes, date math, validation, and the async resolution phase
   (`BuildFilterAsync`, `WhereAsync`, `ValidateQueryAsync`, `BuildSortAsync`).
 - Lucene boolean semantics matching the Elasticsearch provider.
-- Sorting: `query.OrderBy(sort, parser)`, `BuildSort<T>`, and `ValidateSort<T>`.
+- Sorting: `query.OrderBy(sort, parser)`, `BuildSort<T>`, `TryBuildSort<T>`, and `ValidateSort<T>`. A null or blank
+  `OrderBy` sort leaves the order unchanged.
 - Queries are limited to fields discovered from the model (after property and navigation filters) and registered
   fields; anything else is a validation error, including paths through excluded navigations.
 - `RestrictedFields` also covers the same column reached through navigations (`salary` restricts `manager.salary`).

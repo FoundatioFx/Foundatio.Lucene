@@ -198,6 +198,23 @@ public class OptionsAndPipelineTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => parser.ValidateSort<Employee>("-who"));
         Assert.True((await parser.ValidateSortAsync<Employee>("-who", cancellationToken: TestContext.Current.CancellationToken)).IsValid);
         Assert.False((await parser.ValidateSortAsync<Employee>("-nobody", cancellationToken: TestContext.Current.CancellationToken)).IsValid);
+
+        var success = await parser.TryBuildSortAsync<Employee>("-who", cancellationToken: TestContext.Current.CancellationToken);
+        var failure = await parser.TryBuildSortAsync<Employee>("-nobody", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(["Name"], success.Value.Fields.Select(f => f.Field));
+        Assert.IsType<QueryValidationException>(failure.Error);
+    }
+
+    [Fact]
+    public void TryBuildSort_WithInvalidSort_ReturnsFailureInsteadOfThrowing()
+    {
+        var parser = new EntityFrameworkQueryParser(c => c.UseModel(_db.Model));
+
+        var success = parser.TryBuildSort<Employee>("-salary");
+        var failure = parser.TryBuildSort<Employee>("nope");
+
+        Assert.Equal("John Doe", success.Value.Apply(_db.Employees).Skip(2).First().Name);
+        Assert.IsType<QueryValidationException>(failure.Error);
     }
 
     [Fact]

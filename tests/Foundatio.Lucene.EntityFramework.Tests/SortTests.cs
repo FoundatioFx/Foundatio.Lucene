@@ -42,12 +42,35 @@ public class SortTests : IDisposable
     [InlineData("NOT name", "not supported in sort")]
     [InlineData("name*", "Sort expressions only support field names")]
     [InlineData("name:john", "Sort values are not supported")]
-    [InlineData("", "at least one field")]
     public void BuildSort_WithInvalidSort_ThrowsValidationError(string sort, string message)
     {
         var ex = Assert.Throws<QueryValidationException>(() => _db.Employees.OrderBy(sort, _parser));
 
         Assert.Contains(message, ex.Message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void OrderBy_WithBlankSort_LeavesOrderUnchanged(string? sort)
+    {
+        var query = _db.Employees.OrderByDescending(e => e.Age).Where(e => e.Age > 0);
+
+        Assert.Equal(_db.Employees.Select(e => e.Name), _db.Employees.OrderBy(sort, _parser).Select(e => e.Name));
+        Assert.Equal(query.Select(e => e.Name), query.OrderBy(sort, _parser).Select(e => e.Name));
+        Assert.Equal(["Alice Brown", "Bob Wilson", "Jane Smith", "John Doe"], _db.Employees.OrderBy(sort, _parser).ThenBy(e => e.Name).Select(e => e.Name));
+        Assert.Equal(["Alice Brown", "Jane Smith", "John Doe", "Bob Wilson"], _db.Employees.OrderBy("company.name", _parser).OrderBy(sort, _parser).ThenBy(e => e.Name).Select(e => e.Name));
+    }
+
+    [Fact]
+    public void BuildSort_WithBlankSort_HasNoFields()
+    {
+        var options = new EntityFrameworkQueryOptions { Model = _db.Model };
+
+        Assert.Empty(_parser.BuildSort<Employee>("", options).Fields);
+        Assert.True(_parser.ValidateSort<Employee>("", options).IsValid);
+        Assert.Throws<ArgumentNullException>(() => _parser.BuildSort<Employee>(null!, options));
     }
 
     [Fact]

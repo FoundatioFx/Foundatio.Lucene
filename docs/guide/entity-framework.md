@@ -288,7 +288,7 @@ EntityFrameworkSort<Employee> sort = parser.BuildSort<Employee>("hiredate:desc n
 IOrderedQueryable<Employee> page = sort.Apply(db.Employees.Where("active:true", parser)).ThenBy(e => e.Id);
 ```
 
-`-field` sorts descending and `field` or `+field` ascending; `field:desc` and `field:asc` are explicit (see [Sorting and Aggregations](./sorting-and-aggregations)). Sort fields must be scalar fields reached through reference navigations only; collections, navigations, custom fields, and unknown fields are errors. `sort.Fields` lists the fields with their model paths.
+`-field` sorts descending and `field` or `+field` ascending; `field:desc` and `field:asc` are explicit (see [Sorting and Aggregations](./sorting-and-aggregations)). Sort fields must be scalar fields reached through reference navigations only; collections, navigations, custom fields, and unknown fields are errors. `sort.Fields` lists the fields with their model paths. A null or blank sort leaves the order unchanged.
 
 ## Per-request options and tenants
 
@@ -335,7 +335,7 @@ if (!built.IsSuccess)
     return BadRequest(built.ErrorMessage);
 ```
 
-Building throws `QueryValidationException` for syntax errors and invalid queries; `ValidateQuery` reports the same problems without throwing (unless `ShouldThrow` is set). Validation includes everything the build checks: unknown fields, values that don't fit the field type, and unsupported syntax.
+`TryBuildSort` does the same for sorts. Building throws `QueryValidationException` for syntax errors and invalid queries; `ValidateQuery` reports the same problems without throwing (unless `ShouldThrow` is set). Validation includes everything the build checks: unknown fields, values that don't fit the field type, and unsupported syntax.
 
 These are errors because SQL can't express them: fuzzy terms (`john~`), phrase proximity (`"a b"~2`), boosts (`name:john^2`), wildcard field names (`name*:x`), and, by default, regular expressions.
 

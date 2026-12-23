@@ -65,7 +65,7 @@ var context = new QueryVisitorContext
 var result = QueryValidator.ValidateQuery("user:john @include:mine", validation, context);
 ```
 
-Use `QueryValidator.ValidateSort` and `QueryValidator.ValidateAggregations` for the other expression types. The providers have their own `ValidateQuery` and `ValidateSort` methods (and `ValidateAggregations` for Elasticsearch) that also resolve fields against the Elasticsearch mapping or the Entity Framework model.
+Use `QueryValidator.ValidateSort` and `QueryValidator.ValidateAggregations` for the other expression types. The providers have their own `ValidateQuery` and `ValidateSort` methods (and `ValidateAggregations` for Elasticsearch) that also resolve fields against the Elasticsearch mapping or the Entity Framework model and report everything the build would reject, such as `price:abc` on a numeric field.
 
 ## What the result tells you
 

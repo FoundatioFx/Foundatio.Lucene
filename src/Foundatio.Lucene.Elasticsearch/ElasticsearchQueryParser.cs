@@ -187,31 +187,13 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     /// Builds a query, returning failures as a result instead of throwing.
     /// </summary>
     public QueryResult<Query> TryBuildQuery(string query, ElasticsearchQueryOptions? options = null)
-    {
-        try
-        {
-            return QueryResult<Query>.Success(BuildQuery(query, options));
-        }
-        catch (QueryException ex)
-        {
-            return QueryResult<Query>.Failure(ex);
-        }
-    }
+        => TryBuild(() => BuildQuery(query, options));
 
     /// <summary>
     /// Resolves asynchronous dependencies and builds a query, returning failures as a result instead of throwing.
     /// </summary>
-    public async ValueTask<QueryResult<Query>> TryBuildQueryAsync(string query, ElasticsearchQueryOptions? options = null, CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            return QueryResult<Query>.Success(await BuildQueryAsync(query, options, cancellationToken).ConfigureAwait(false));
-        }
-        catch (QueryException ex)
-        {
-            return QueryResult<Query>.Failure(ex);
-        }
-    }
+    public ValueTask<QueryResult<Query>> TryBuildQueryAsync(string query, ElasticsearchQueryOptions? options = null, CancellationToken cancellationToken = default)
+        => TryBuildAsync(() => BuildQueryAsync(query, options, cancellationToken));
 
     /// <summary>
     /// Builds aggregations from an expression such as <c>terms:(status~10 min:created) date:created~1d</c>.
@@ -249,6 +231,18 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     }
 
     /// <summary>
+    /// Builds aggregations, returning failures as a result instead of throwing.
+    /// </summary>
+    public QueryResult<IDictionary<string, Aggregation>> TryBuildAggregations(string aggregations, ElasticsearchQueryOptions? options = null)
+        => TryBuild(() => BuildAggregations(aggregations, options));
+
+    /// <summary>
+    /// Resolves asynchronous dependencies and builds aggregations, returning failures as a result instead of throwing.
+    /// </summary>
+    public ValueTask<QueryResult<IDictionary<string, Aggregation>>> TryBuildAggregationsAsync(string aggregations, ElasticsearchQueryOptions? options = null, CancellationToken cancellationToken = default)
+        => TryBuildAsync(() => BuildAggregationsAsync(aggregations, options, cancellationToken));
+
+    /// <summary>
     /// Builds sort options from an expression such as <c>-created +name</c>.
     /// </summary>
     public ICollection<SortOptions> BuildSort(string sort, ElasticsearchQueryOptions? options = null) => BuildSort(sort, CreateContext(options));
@@ -283,6 +277,18 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     }
 
     /// <summary>
+    /// Builds sort options, returning failures as a result instead of throwing.
+    /// </summary>
+    public QueryResult<ICollection<SortOptions>> TryBuildSort(string sort, ElasticsearchQueryOptions? options = null)
+        => TryBuild(() => BuildSort(sort, options));
+
+    /// <summary>
+    /// Resolves asynchronous dependencies and builds sort options, returning failures as a result instead of throwing.
+    /// </summary>
+    public ValueTask<QueryResult<ICollection<SortOptions>>> TryBuildSortAsync(string sort, ElasticsearchQueryOptions? options = null, CancellationToken cancellationToken = default)
+        => TryBuildAsync(() => BuildSortAsync(sort, options, cancellationToken));
+
+    /// <summary>
     /// Builds a query, aggregations, and sort together, sharing one context so the runtime fields all of them need
     /// are collected. Pass null for any part you don't need.
     /// </summary>
@@ -311,6 +317,44 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     }
 
     /// <summary>
+    /// Builds a query, aggregations, and sort together, returning failures as a result instead of throwing. Pass null
+    /// for any part you don't need. The error is the first invalid part's.
+    /// </summary>
+    public QueryResult<ElasticsearchSearch> TryBuildSearch(string? query, string? aggregations = null, string? sort = null, ElasticsearchQueryOptions? options = null)
+        => TryBuild(() => BuildSearch(query, aggregations, sort, options));
+
+    /// <summary>
+    /// Resolves asynchronous dependencies and builds a query, aggregations, and sort together, returning failures as a
+    /// result instead of throwing. Pass null for any part you don't need. The error is the first invalid part's.
+    /// </summary>
+    public ValueTask<QueryResult<ElasticsearchSearch>> TryBuildSearchAsync(string? query, string? aggregations = null, string? sort = null, ElasticsearchQueryOptions? options = null, CancellationToken cancellationToken = default)
+        => TryBuildAsync(() => BuildSearchAsync(query, aggregations, sort, options, cancellationToken));
+
+    private static QueryResult<T> TryBuild<T>(Func<T> build)
+    {
+        try
+        {
+            return QueryResult<T>.Success(build());
+        }
+        catch (QueryException ex)
+        {
+            return QueryResult<T>.Failure(ex);
+        }
+    }
+
+    private static async ValueTask<QueryResult<T>> TryBuildAsync<T>(Func<ValueTask<T>> build)
+    {
+        try
+        {
+            return QueryResult<T>.Success(await build().ConfigureAwait(false));
+        }
+        catch (QueryException ex)
+        {
+            return QueryResult<T>.Failure(ex);
+        }
+    }
+
+    /// <summary>
     /// Creates a fresh context for the next expression (each expression has its own validation result and resolution
     /// state) that adds its runtime fields to <paramref name="shared"/>.
     /// </summary>
@@ -322,21 +366,30 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
     }
 
     /// <summary>
-    /// Validates a query without building it.
+    /// Validates a query with everything the build checks, including that values fit their fields' types, without
+    /// returning it.
     /// </summary>
     public QueryValidationResult ValidateQuery(string query, ElasticsearchQueryOptions? options = null)
     {
         var context = CreateContext(options);
-        InstallMappingResolution(context);
-        return ValidateQuery(query, context);
+        return CatchValidation(context, () => BuildQuery(query, context));
     }
 
     /// <summary>
-    /// Resolves asynchronous dependencies, then validates a query without building it.
+    /// Resolves asynchronous dependencies, then validates a query with everything the build checks, without returning it.
     /// </summary>
-    public ValueTask<QueryValidationResult> ValidateQueryAsync(string query, ElasticsearchQueryOptions? options = null, CancellationToken cancellationToken = default)
+    public async ValueTask<QueryValidationResult> ValidateQueryAsync(string query, ElasticsearchQueryOptions? options = null, CancellationToken cancellationToken = default)
     {
-        return ValidateQueryAsync(query, CreateContext(options), cancellationToken);
+        var context = CreateContext(options);
+        try
+        {
+            await BuildQueryAsync(query, context, cancellationToken).ConfigureAwait(false);
+        }
+        catch (QueryValidationException)
+        {
+        }
+
+        return FinishValidation(context);
     }
 
     /// <summary>

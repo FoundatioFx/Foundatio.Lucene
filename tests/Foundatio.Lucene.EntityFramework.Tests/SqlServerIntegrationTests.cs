@@ -173,6 +173,7 @@ public class SqlServerIntegrationTests(SqlServerFixture fixture)
 
         Assert.Equal(["Bob Wilson", "Jane Smith", "John Doe", "Alice Brown"], db.Employees.OrderBy("-salary", _parser).Select(e => e.Name));
         Assert.Equal(["Jane Smith", "John Doe", "Alice Brown", "Bob Wilson"], db.Employees.OrderBy("company.name -salary", _parser).Select(e => e.Name));
+        Assert.Equal(["Bob Wilson", "Jane Smith"], db.Employees.OrderBy("", _parser).ThenBy(e => e.Name).Skip(1).Take(2).Select(e => e.Name));
     }
 
     [Fact]
