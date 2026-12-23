@@ -11,6 +11,7 @@ namespace Foundatio.Lucene.Visitors;
 /// The top-level AND clauses that only use non-inverted fields are kept, and the remaining clauses are negated as a
 /// single unit, so the result is the exact complement of the query within the scope:
 /// <c>organization:1 status:open type:error</c> becomes <c>organization:1 (NOT (status:open type:error))</c>.
+/// A query with nothing to invert, because it is empty or only uses non-inverted fields, is returned unchanged.
 /// When <see cref="AlternateInvertedCriteria"/> is set, the negated part becomes <c>(alternate OR (NOT ...))</c>.
 /// Queries parsed with OR as the default operator cannot be inverted, because their juxtaposed clauses are
 /// alternatives rather than scope filters.

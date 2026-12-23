@@ -18,6 +18,7 @@ public class InvertQueryVisitorTests
     [InlineData("status:open OR status:regressed", "(NOT (status:open OR status:regressed))")]
     [InlineData("field:value noninvertedfield1:value", "(NOT field:value) noninvertedfield1:value")]
     [InlineData("noninvertedfield1:value (field1:value OR field2:value)", "noninvertedfield1:value (NOT (field1:value OR field2:value))")]
+    [InlineData("", "")]
     [InlineData("noninvertedfield1:value", "noninvertedfield1:value")]
     [InlineData("noninvertedfield1:value1 OR noninvertedfield1:value2", "noninvertedfield1:value1 OR noninvertedfield1:value2")]
     [InlineData("(noninvertedfield1:value)", "(noninvertedfield1:value)")]

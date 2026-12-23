@@ -104,6 +104,8 @@ string withAlternate = InvertQueryVisitor.Run(
 // organization:1 (is_deleted:true OR (NOT status:open))
 ```
 
+A query with nothing to invert, because it is empty or only uses scope fields, is returned unchanged, so it still matches everything in the scope. Check for that case first if you need a query that matches nothing.
+
 ### Removing fields and cleaning up
 
 ```csharp
