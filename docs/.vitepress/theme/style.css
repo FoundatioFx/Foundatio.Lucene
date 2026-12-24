@@ -1,0 +1,4 @@
+/* Wrap long code in tables instead of cutting off the last columns. Names in the first column stay whole. */
+.vp-doc td:not(:first-child) code {
+  overflow-wrap: anywhere;
+}
