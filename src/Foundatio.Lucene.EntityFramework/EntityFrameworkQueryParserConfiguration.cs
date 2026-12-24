@@ -256,7 +256,8 @@ public class EntityFrameworkQueryParserConfiguration : QueryParserConfiguration
     }
 
     /// <summary>
-    /// Marks fields as full-text indexed. See <see cref="FullTextFields"/> for the name format.
+    /// Marks fields as full-text indexed. See <see cref="FullTextFields"/> for the name format. Prefer names with the
+    /// declaring type: a path without it applies to every queried entity that has it.
     /// </summary>
     public EntityFrameworkQueryParserConfiguration AddFullTextFields(params string[] fields)
     {

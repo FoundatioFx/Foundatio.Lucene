@@ -556,6 +556,31 @@ public class DateMathTests
         Assert.Throws<ArgumentException>(() => DateMath.RoundToUnit(date, "q"));
     }
 
+    [Theory]
+    [InlineData("Z", 0)]
+    [InlineData("+05:30", 330)]
+    [InlineData("-0530", -330)]
+    [InlineData("-05", -300)]
+    [InlineData("1h", 60)]
+    [InlineData("-5h", -300)]
+    [InlineData("+330m", 330)]
+    [InlineData("+18h", 1080)]
+    [InlineData("+19h", null)]
+    [InlineData("+1d", null)]
+    [InlineData("+05:60", null)]
+    [InlineData("5", null)]
+    [InlineData("UTC", null)]
+    [InlineData("America/Chicago", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void TryParseUtcOffset_WithOffsetsAndOtherText_ReadsOnlyOffsets(string? text, int? expectedMinutes)
+    {
+        bool parsed = DateMath.TryParseUtcOffset(text, out var offset);
+
+        Assert.Equal(expectedMinutes is not null, parsed);
+        Assert.Equal(TimeSpan.FromMinutes(expectedMinutes ?? 0), offset);
+    }
+
     [Fact]
     public void TryParse_ConcurrentCalls_ProduceConsistentResults()
     {

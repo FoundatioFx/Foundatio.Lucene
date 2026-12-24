@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using Foundatio.Lucene.Ast;
-using Foundatio.Lucene.Visitors;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Foundatio.Lucene.EntityFramework;
@@ -156,6 +155,18 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     }
 
     /// <summary>
+    /// Builds a filter expression for <typeparamref name="T"/> from a parsed document, such as one returned by
+    /// <see cref="Parse{T}"/> or changed by a visitor. The document is not modified, so it can be cached and reused.
+    /// </summary>
+    /// <inheritdoc cref="BuildFilter{T}(string, EntityFrameworkQueryOptions?)"/>
+    public Expression<Func<T, bool>> BuildFilter<T>(QueryDocument document, EntityFrameworkQueryOptions? options = null) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var context = CreateContext(GetEntityType(typeof(T), options), options);
+        return (Expression<Func<T, bool>>)Build(ProcessFilter(document, context, clone: true), context);
+    }
+
+    /// <summary>
     /// Builds a filter expression (a <c>Func&lt;TEntity, bool&gt;</c> lambda) for <paramref name="entityType"/>.
     /// </summary>
     /// <inheritdoc cref="BuildFilter{T}(string, EntityFrameworkQueryOptions?)"/>
@@ -178,6 +189,19 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     public async ValueTask<Expression<Func<T, bool>>> BuildFilterAsync<T>(string query, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default) where T : class
     {
         return (Expression<Func<T, bool>>)await BuildFilterAsync(GetEntityType(typeof(T), options), query, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Builds a filter expression from a parsed document, first running the asynchronous resolution phase. The document
+    /// is not modified, so it can be cached and reused.
+    /// </summary>
+    /// <inheritdoc cref="BuildFilter{T}(string, EntityFrameworkQueryOptions?)"/>
+    public async ValueTask<Expression<Func<T, bool>>> BuildFilterAsync<T>(QueryDocument document, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var context = CreateContext(GetEntityType(typeof(T), options), options);
+        await ResolveQueryAsync(document, context, cancellationToken).ConfigureAwait(false);
+        return (Expression<Func<T, bool>>)Build(ProcessFilter(document, context, clone: true), context);
     }
 
     /// <summary>
@@ -245,11 +269,7 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     public QueryValidationResult ValidateQuery(Type entityType, string query, EntityFrameworkQueryOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var context = CreateContext(GetEntityType(entityType, options), options);
-        if (RequiresResolution(context))
-            throw new InvalidOperationException("The parser is configured with asynchronous resolvers. Use ValidateQueryAsync so they can run before the query is validated.");
-
-        return ValidateQuery(LuceneQuery.Parse(query, context.ParserOptions), context);
+        return ValidateQuery(query, CreateContext(GetEntityType(entityType, options), options));
     }
 
     /// <summary>
@@ -263,24 +283,10 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     /// <summary>
     /// Validates a query for <paramref name="entityType"/>, first running the asynchronous resolution phase.
     /// </summary>
-    public async ValueTask<QueryValidationResult> ValidateQueryAsync(Type entityType, string query, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default)
+    public ValueTask<QueryValidationResult> ValidateQueryAsync(Type entityType, string query, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var context = CreateContext(GetEntityType(entityType, options), options);
-        var parsed = LuceneQuery.Parse(query, context.ParserOptions);
-        if (parsed.IsSuccess)
-        {
-            try
-            {
-                await ResolveQueryAsync(parsed.Document, context, cancellationToken).ConfigureAwait(false);
-            }
-            catch (QueryValidationException) when (context.ValidationOptions is not { ShouldThrow: true })
-            {
-                return context.ValidationResult;
-            }
-        }
-
-        return ValidateQuery(parsed, context);
+        return ValidateQueryAsync(query, CreateContext(GetEntityType(entityType, options), options), cancellationToken);
     }
 
     /// <summary>
@@ -319,25 +325,12 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
         return context.ValidationResult;
     }
 
-    private QueryValidationResult ValidateQuery(LuceneParseResult parsed, EntityFrameworkQueryVisitorContext context)
+    /// <inheritdoc/>
+    protected override void ValidateProcessedQuery(QueryDocument document, EntityFrameworkQueryVisitorContext context)
     {
-        context.QueryType = QueryType.Query;
-        var result = context.ValidationResult;
-        result.QueryType = QueryType.Query;
-        foreach (var error in parsed.Errors)
-            result.AddError(error.Message, error.Position, error.Code);
-
-        if (result.IsValid && BaseConfiguration.QueryVisitor.Accept(parsed.Document, context) is QueryDocument processed && result.IsValid)
-        {
-            context.ApplyColumnRestrictions();
-            if (result.IsValid)
-                new FilterExpressionBuilder(context).Build(processed);
-        }
-
-        if (context.ValidationOptions is { ShouldThrow: true })
-            result.ThrowIfInvalid();
-
-        return result;
+        context.ApplyColumnRestrictions();
+        if (context.ValidationResult.IsValid)
+            new FilterExpressionBuilder(context).Build(document);
     }
 
     /// <summary>
@@ -361,9 +354,14 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
     /// Builds a sort for <typeparamref name="T"/>, first running the asynchronous resolution phase.
     /// </summary>
     /// <inheritdoc cref="BuildSort{T}(string, EntityFrameworkQueryOptions?)"/>
-    public async ValueTask<EntityFrameworkSort<T>> BuildSortAsync<T>(string sort, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default) where T : class
+    public ValueTask<EntityFrameworkSort<T>> BuildSortAsync<T>(string sort, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default) where T : class
     {
-        var context = CreateContext(GetEntityType(typeof(T), options), options);
+        return BuildSortAsync<T>(GetEntityType(typeof(T), options), sort, options, cancellationToken);
+    }
+
+    internal async ValueTask<EntityFrameworkSort<T>> BuildSortAsync<T>(IEntityType entityType, string sort, EntityFrameworkQueryOptions? options, CancellationToken cancellationToken) where T : class
+    {
+        var context = CreateContext(entityType, options);
         var fields = await ProcessSortAsync(sort, context, cancellationToken).ConfigureAwait(false);
         return CreateSort<T>(fields, context);
     }
@@ -410,9 +408,9 @@ public class EntityFrameworkQueryParser : QueryParserBase<EntityFrameworkQueryVi
         return context.TryGetField(field, out var info) ? info : null;
     }
 
-    private QueryDocument ProcessFilter(QueryDocument document, EntityFrameworkQueryVisitorContext context)
+    private QueryDocument ProcessFilter(QueryDocument document, EntityFrameworkQueryVisitorContext context, bool clone = false)
     {
-        document = ProcessQuery(document, context, clone: false);
+        document = ProcessQuery(document, context, clone);
         context.ApplyColumnRestrictions();
         context.ValidationResult.ThrowIfInvalid();
         return document;

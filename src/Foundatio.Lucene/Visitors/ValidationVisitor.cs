@@ -178,7 +178,9 @@ public class ValidationVisitor : QueryVisitor
             if (string.IsNullOrEmpty(defaultField) || !result.ReferencedFields.Add(defaultField))
                 continue;
 
-            FieldResolverQueryVisitor.TryResolveField(defaultField, context, out string resolved);
+            if (!FieldResolverQueryVisitor.TryResolveField(defaultField, context, out string resolved))
+                result.UnresolvedFields.Add(defaultField);
+
             result.ResolvedFields.Add(resolved);
         }
     }

@@ -435,8 +435,11 @@ internal enum SnapshotKind
 /// </summary>
 internal sealed class MappingSnapshot
 {
+    private const int MaxRuntimeFields = 1000;
+
     private readonly Lazy<MergedProperties?> _properties;
     private readonly ConcurrentDictionary<string, ElasticFieldMapping> _fields;
+    private readonly ConcurrentDictionary<string, bool> _runtimeFields;
 
     public MappingSnapshot(long version, SnapshotKind kind, bool hasServerMapping, Func<TypeMapping?, MergedProperties?> merge,
         TypeMapping? serverMapping, DateTime createdUtc, string? serverRevision)
@@ -448,6 +451,7 @@ internal sealed class MappingSnapshot
         ServerRevision = serverRevision;
         _properties = new Lazy<MergedProperties?>(() => merge(serverMapping), LazyThreadSafetyMode.ExecutionAndPublication);
         _fields = new ConcurrentDictionary<string, ElasticFieldMapping>(StringComparer.Ordinal);
+        _runtimeFields = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
     }
 
     private MappingSnapshot(MappingSnapshot previous, long version, DateTime createdUtc, bool isInvalidated, string? serverRevision)
@@ -460,6 +464,7 @@ internal sealed class MappingSnapshot
         ServerRevision = serverRevision;
         _properties = previous._properties;
         _fields = previous._fields;
+        _runtimeFields = previous._runtimeFields;
     }
 
     public long Version { get; }
@@ -497,6 +502,18 @@ internal sealed class MappingSnapshot
         if (mapping is { Found: true, IsFlattenedKey: false })
             _fields.TryAdd(mapping.FullPath, mapping);
     }
+
+    /// <summary>
+    /// Records an unmapped field that is defined as a runtime field on search requests, so its absence says little
+    /// about whether the mapping changed. The names are caller controlled, so their number is limited.
+    /// </summary>
+    public void MarkRuntimeField(string field)
+    {
+        if (!_runtimeFields.ContainsKey(field) && _runtimeFields.Count < MaxRuntimeFields)
+            _runtimeFields.TryAdd(field, true);
+    }
+
+    public bool IsRuntimeField(string field) => _runtimeFields.ContainsKey(field);
 }
 
 internal enum LoadResult

@@ -205,12 +205,14 @@ public class QueryParseException : QueryException
 public class QueryValidationException : QueryException
 {
     /// <summary>
-    /// Creates a validation exception. The error code is that of the first validation error, if any.
+    /// Creates a validation exception. The error code and position are those of the first validation error, if any.
     /// </summary>
     public QueryValidationException(string message, QueryValidationResult? result = null, Exception? inner = null)
         : base(message, GetErrorCode(result), inner!)
     {
         Result = result ?? new QueryValidationResult();
+        if (!Result.IsValid)
+            Position = Result.ValidationErrors[0].Position;
     }
 
     /// <summary>

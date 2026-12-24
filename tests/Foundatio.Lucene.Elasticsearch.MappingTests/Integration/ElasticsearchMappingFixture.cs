@@ -13,7 +13,7 @@ public sealed class ElasticsearchMappingFixture : IAsyncLifetime
     private const string Username = "elastic";
     private const string Password = "elastic_password_123";
 
-    private readonly IContainer _container = new ContainerBuilder("docker.elastic.co/elasticsearch/elasticsearch:9.0.0")
+    private readonly IContainer _container = new ContainerBuilder("docker.elastic.co/elasticsearch/elasticsearch:9.5.0")
         .WithPortBinding(ElasticsearchPort, true)
         .WithEnvironment("discovery.type", "single-node")
         .WithEnvironment("ELASTIC_PASSWORD", Password)

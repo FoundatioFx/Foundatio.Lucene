@@ -211,7 +211,7 @@ See [Date Math](./date-math) for the full syntax, rounding, and time zones.
 
 ## Errors
 
-Parsing never throws for malformed input. `LuceneQuery.Parse` returns every problem (with position, line, and column) and a document containing everything that could be parsed. Unexpected tokens, dangling operators (`a AND`), unmatched parentheses or brackets, unterminated phrases or regular expressions, a trailing lone backslash, empty groups, operators after a field's colon, and duplicate modifiers are all reported.
+Parsing never throws for malformed input. `LuceneQuery.Parse` returns every problem (with position, line, and column) and a document containing everything that could be parsed. Unexpected tokens, dangling operators (`a AND`), unmatched parentheses or brackets, unterminated phrases or regular expressions, a trailing lone backslash, empty groups, operators after a field's colon, empty range bounds (`price:["" TO 5]`), and duplicate modifiers are all reported.
 
 ```csharp
 var result = LuceneQuery.Parse("title:(hello OR");

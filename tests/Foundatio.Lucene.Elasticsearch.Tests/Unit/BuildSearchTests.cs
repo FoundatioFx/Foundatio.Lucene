@@ -66,17 +66,24 @@ public class BuildSearchTests
     [Fact]
     public async Task BuildSearchAsync_WithRuntimeFieldsInEveryPart_CollectsEachRuntimeFieldOnce()
     {
-        var parser = TestMapping.CreateParser(c => c.RuntimeFieldResolver = (field, _, _) => ValueTask.FromResult(field switch
+        var requested = new System.Collections.Concurrent.ConcurrentBag<string>();
+        ElasticRuntimeField? Resolve(string field) => field switch
         {
             "q_field" => new ElasticRuntimeField("q_field", RuntimeFieldType.Keyword, "emit('q')"),
             "a_field" => new ElasticRuntimeField("a_field", RuntimeFieldType.Long, "emit(1)"),
             "s_field" => new ElasticRuntimeField("s_field", RuntimeFieldType.Double, "emit(2.5)"),
             _ => null
-        }));
+        };
+        var parser = TestMapping.CreateParser(c => c.RuntimeFieldResolver = (field, _, _) =>
+        {
+            requested.Add(field);
+            return ValueTask.FromResult(Resolve(field));
+        });
 
         var search = await parser.BuildSearchAsync("q_field:x a_field:1", "terms:a_field", "-s_field -q_field", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(["a_field", "q_field", "s_field"], search.RuntimeFields.Select(f => f.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["a_field", "q_field", "s_field"], requested.Order(StringComparer.Ordinal));
         ElasticAssert.Json("{'bool':{'filter':[{'term':{'q_field':{'value':'x'}}},{'term':{'a_field':{'value':1}}}]}}", search.Query);
         ElasticAssert.Json("[{'s_field':{'order':'desc','unmapped_type':'double'}},{'q_field':{'order':'desc','unmapped_type':'keyword'}}]", search.Sort);
         ElasticAssert.Json("""

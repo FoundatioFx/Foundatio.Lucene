@@ -755,6 +755,7 @@ static Foundatio.Lucene.DateMath.RoundToUnit(System.DateTimeOffset dateTime, str
 static Foundatio.Lucene.DateMath.TryParse(string! expression, System.DateTimeOffset now, System.TimeZoneInfo! timeZone, bool isUpperLimit, out System.DateTimeOffset result) -> bool
 static Foundatio.Lucene.DateMath.TryParse(string! expression, System.DateTimeOffset relativeBaseTime, bool isUpperLimit, out System.DateTimeOffset result) -> bool
 static Foundatio.Lucene.DateMath.TryParse(string! expression, System.TimeZoneInfo! timeZone, bool isUpperLimit, out System.DateTimeOffset result) -> bool
+static Foundatio.Lucene.DateMath.TryParseUtcOffset(string? text, out System.TimeSpan offset) -> bool
 static Foundatio.Lucene.Extensions.QueryDebugExtensions.ToDebugString(this Foundatio.Lucene.Ast.QueryNode? node) -> string!
 static Foundatio.Lucene.Extensions.QueryNodeExtensions.GetOriginalField<T>(this T! node) -> string!
 static Foundatio.Lucene.Extensions.QueryNodeExtensions.GetReferencedFields(this Foundatio.Lucene.Ast.QueryNode! node, bool includeSpecialFields = false) -> System.Collections.Generic.ISet<string!>!
@@ -836,6 +837,7 @@ virtual Foundatio.Lucene.QueryOptionsBase.Equals(Foundatio.Lucene.QueryOptionsBa
 virtual Foundatio.Lucene.QueryOptionsBase.PrintMembers(System.Text.StringBuilder! builder) -> bool
 virtual Foundatio.Lucene.QueryParserBase<TContext>.OnResolveAsync(Foundatio.Lucene.Visitors.QueryType type, Foundatio.Lucene.Ast.QueryDocument! document, System.Collections.Generic.IReadOnlyDictionary<string!, string!>! fields, TContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 virtual Foundatio.Lucene.QueryParserBase<TContext>.RequiresResolution(TContext! context) -> bool
+virtual Foundatio.Lucene.QueryParserBase<TContext>.ValidateProcessedQuery(Foundatio.Lucene.Ast.QueryDocument! document, TContext! context) -> void
 virtual Foundatio.Lucene.Visitors.AsyncQueryFieldResolver.Invoke(string! field, Foundatio.Lucene.Visitors.IQueryVisitorContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string?>
 virtual Foundatio.Lucene.Visitors.IncludeResolver.Invoke(string! name, Foundatio.Lucene.Visitors.IQueryVisitorContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string?>
 virtual Foundatio.Lucene.Visitors.QueryFieldResolver.Invoke(string! field, Foundatio.Lucene.Visitors.IQueryVisitorContext! context) -> string?

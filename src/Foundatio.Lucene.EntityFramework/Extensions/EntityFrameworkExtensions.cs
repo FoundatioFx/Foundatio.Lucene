@@ -64,6 +64,21 @@ public static class EntityFrameworkExtensions
     }
 
     /// <summary>
+    /// Filters <paramref name="source"/> with a Lucene query using the parser registered with
+    /// <see cref="AddLuceneQuery(DbContextOptionsBuilder, EntityFrameworkQueryParser)"/>, first running its asynchronous
+    /// resolution phase (include and field resolvers).
+    /// </summary>
+    /// <inheritdoc cref="Where{T}(DbSet{T}, string?, EntityFrameworkQueryOptions?)"/>
+    public static ValueTask<IQueryable<T>> WhereAsync<T>(this DbSet<T> source, string? query, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (string.IsNullOrWhiteSpace(query))
+            return ValueTask.FromResult<IQueryable<T>>(source);
+
+        return source.WhereAsync(query, GetRequiredQueryParser(source), options, cancellationToken);
+    }
+
+    /// <summary>
     /// Orders <paramref name="source"/> by a sort expression such as <c>-created +name</c>. A null or blank sort leaves
     /// the order unchanged.
     /// </summary>
@@ -74,6 +89,20 @@ public static class EntityFrameworkExtensions
         ArgumentNullException.ThrowIfNull(parser);
 
         return parser.BuildSort<T>(GetEntityType(source, parser, options), sort ?? "", options).Apply(source);
+    }
+
+    /// <summary>
+    /// Orders <paramref name="source"/> by a sort expression, first running the parser's asynchronous resolution phase
+    /// (include and field resolvers).
+    /// </summary>
+    /// <inheritdoc cref="OrderBy{T}(IQueryable{T}, string?, EntityFrameworkQueryParser, EntityFrameworkQueryOptions?)"/>
+    public static async ValueTask<IOrderedQueryable<T>> OrderByAsync<T>(this IQueryable<T> source, string? sort, EntityFrameworkQueryParser parser, EntityFrameworkQueryOptions? options = null, CancellationToken cancellationToken = default) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(parser);
+
+        var built = await parser.BuildSortAsync<T>(GetEntityType(source, parser, options), sort ?? "", options, cancellationToken).ConfigureAwait(false);
+        return built.Apply(source);
     }
 
     /// <summary>

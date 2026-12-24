@@ -25,6 +25,22 @@ public class SortTests : IDisposable
     }
 
     [Fact]
+    public async Task OrderByAsync_WithAsyncFieldResolver_ResolvesFieldsFirst()
+    {
+        var parser = new EntityFrameworkQueryParser(c => c.AsyncFieldResolver = (field, _, _) => ValueTask.FromResult<string?>(field == "who" ? "Name" : null));
+        var token = TestContext.Current.CancellationToken;
+
+        var ordered = await _db.Employees.OrderByAsync("-who", parser, cancellationToken: token);
+        var composed = await _db.Employees.Where(e => e.Age > 30).OrderByAsync("who", parser, cancellationToken: token);
+        var blank = await _db.Employees.OrderByAsync(null, parser, cancellationToken: token);
+
+        Assert.Equal(["John Doe", "Jane Smith", "Bob Wilson", "Alice Brown"], ordered.Select(e => e.Name));
+        Assert.Equal(["Bob Wilson", "Jane Smith"], composed.Select(e => e.Name));
+        Assert.Equal(_db.Employees.Select(e => e.Name), blank.Select(e => e.Name));
+        await Assert.ThrowsAsync<QueryValidationException>(async () => await _db.Employees.OrderByAsync("nope", parser, cancellationToken: token));
+    }
+
+    [Fact]
     public void BuildSort_ReturnsReusableSortThatCanBeExtended()
     {
         var sort = _parser.BuildSort<Employee>("company.name", new EntityFrameworkQueryOptions { Model = _db.Model });

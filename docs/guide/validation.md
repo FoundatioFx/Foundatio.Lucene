@@ -73,7 +73,7 @@ Besides errors, a validation result describes the query, which is useful for log
 
 | Property | Contents |
 |---|---|
-| `IsValid`, `ValidationErrors`, `Message` | errors, each with a message, position, and `QueryErrorCode` |
+| `IsValid`, `ValidationErrors`, `Message` | errors, each with a message, position, and `QueryErrorCode`; the position is -1 for an error that isn't about one place, such as a field that isn't allowed |
 | `ReferencedFields` | fields as written |
 | `ResolvedFields` | fields after resolution |
 | `UnresolvedFields`, `ReferencedIncludes`, `UnresolvedIncludes` | fields and includes by resolution outcome |
@@ -87,7 +87,7 @@ var result = QueryValidator.ValidateQuery("title:hel* AND price:[1 TO 5]");
 
 ## Handling validation errors
 
-Building throws `QueryValidationException` (with the full `Result`) for syntax errors and rule violations. Its message is meant for users. (`QueryParseException` is only thrown by `LuceneParseResult.GetDocumentOrThrow` when you parse with `LuceneQuery` yourself.) In an API:
+Building throws `QueryValidationException` (with the full `Result`) for syntax errors and rule violations. Its message is meant for users and lists each error with its position (`[12] ...`); `Position` is that of the first one. (`QueryParseException` is only thrown by `LuceneParseResult.GetDocumentOrThrow` when you parse with `LuceneQuery` yourself.) In an API:
 
 ```csharp
 app.MapGet("/search", (string q, ElasticsearchQueryParser parser) =>

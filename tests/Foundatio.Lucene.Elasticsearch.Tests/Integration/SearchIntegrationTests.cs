@@ -218,6 +218,39 @@ public sealed class SearchIntegrationTests(ElasticsearchFixture fixture)
     }
 
     [Fact]
+    public async Task BuildSearch_WithRuntimeFieldsInTheIndexMapping_UsesTheirTypes()
+    {
+        // Arrange - "code" is indexed as text and shadowed by a keyword runtime field.
+        const string index = "index-runtime-fields";
+        var mapping = new TypeMapping
+        {
+            Runtime = new Dictionary<string, RuntimeField>
+            {
+                ["doubled"] = new(RuntimeFieldType.Long) { Script = new Script { Source = "emit(doc['number'].value * 2)" } },
+                ["code"] = new(RuntimeFieldType.Keyword)
+            },
+            Properties = new Properties { { "number", new IntegerNumberProperty() }, { "code", new TextProperty() } }
+        };
+        await fixture.CreateIndexAsync(index, mapping, [new { number = 1, code = "A One" }, new { number = 5, code = "A Two" }, new { number = 9, code = "A Two" }]);
+        using var resolver = ElasticMappingResolver.Create(fixture.Client, index);
+        var parser = new ElasticsearchQueryParser(c =>
+        {
+            c.MappingResolver = resolver;
+            c.ValidationOptions = new QueryValidationOptions { AllowUnresolvedFields = false };
+        });
+
+        // Act
+        var search = parser.BuildSearch("doubled:>5 code:\"A Two\"", "max:doubled terms:code", "-doubled");
+        var response = await fixture.Client.SearchAsync<object>(search.ApplyTo(new SearchRequest(index)), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(response.IsValidResponse, response.DebugInformation);
+        Assert.Equal(2, response.Total);
+        Assert.Equal(18, response.Aggregations!.GetMax("max_doubled")!.Value);
+        Assert.Equal("A Two", Assert.Single(response.Aggregations!.GetStringTerms("terms_code")!.Buckets).Key.ToString());
+    }
+
+    [Fact]
     public async Task BuildSearch_WithDescriptor_ExecutesSearch()
     {
         var parser = CreateParser();

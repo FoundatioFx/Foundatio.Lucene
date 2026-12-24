@@ -84,6 +84,17 @@ public class StringMatchingTests : IDisposable
         Assert.Equal(expected, _db.Employees.Where(query, _parser, perRequest).Names());
     }
 
+    [Theory]
+    [InlineData(SearchOperator.StartsWith)]
+    [InlineData(SearchOperator.Contains)]
+    [InlineData(SearchOperator.Equals)]
+    public void BuildFilter_WithEmptyFieldlessPhrase_MatchesNothing(SearchOperator searchOperator)
+    {
+        var parser = new EntityFrameworkQueryParser(c => c.SetDefaultFields(["Name", "Title"], searchOperator));
+
+        Assert.Empty(_db.Employees.Where("\"\"", parser).Names());
+    }
+
     [Fact]
     public void BuildFilter_WithEscapedWildcardInFieldlessTerm_SearchesForLiteralCharacter()
     {

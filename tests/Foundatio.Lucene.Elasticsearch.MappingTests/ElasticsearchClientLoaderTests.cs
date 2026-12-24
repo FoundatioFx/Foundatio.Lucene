@@ -87,6 +87,73 @@ public class ElasticsearchClientLoaderTests(ITestOutputHelper output) : MappingT
     }
 
     [Fact]
+    public void Create_WithIndexRuntimeFields_MapsThemAsTheirType()
+    {
+        // Arrange
+        const string response = """
+            {
+              "logs-2024.01": { "mappings": {
+                "runtime": { "promoted": { "type": "long" }, "old_runtime": { "type": "ip" }, "changed": { "type": "long" } },
+                "properties": { "shadowed": { "type": "text" } }
+              } },
+              "logs-2024.02": { "mappings": {
+                "runtime": {
+                  "shadowed": { "type": "keyword" },
+                  "obj.value": { "type": "double" },
+                  "obj.added": { "type": "boolean" },
+                  "labels.env": { "type": "date", "format": "yyyy" },
+                  "http": { "type": "composite", "script": { "source": "x" }, "fields": { "client": { "type": "ip" }, "verb": { "type": "keyword" } } },
+                  "joined": { "type": "lookup", "target_index": "t", "input_field": "a", "target_field": "b", "fetch_fields": ["c"] }
+                },
+                "properties": {
+                  "promoted": { "type": "keyword" },
+                  "changed": { "type": "keyword" },
+                  "labels": { "type": "flattened" },
+                  "obj": { "properties": { "value": { "type": "text" }, "other": { "type": "text" } } }
+                }
+              } }
+            }
+            """;
+        using var resolver = ElasticMappingResolver.Create(CreateClient(response, 200), "logs-*", Logger);
+
+        // Act & Assert
+        Assert.IsType<KeywordProperty>(resolver.GetMappingProperty("Shadowed"));
+        Assert.IsType<DoubleNumberProperty>(resolver.GetMappingProperty("obj.value"));
+        Assert.IsType<BooleanProperty>(resolver.GetMappingProperty("obj.added"));
+        Assert.IsType<TextProperty>(resolver.GetMappingProperty("obj.other"));
+        Assert.Equal("yyyy", Assert.IsType<DateProperty>(resolver.GetMappingProperty("labels.env")).Format);
+        Assert.IsType<FlattenedProperty>(resolver.GetMappingProperty("labels.team"));
+        Assert.IsType<IpProperty>(resolver.GetMappingProperty("http.client"));
+        Assert.Equal("http.verb", resolver.GetMapping("HTTP.Verb").FullPath);
+        Assert.Null(resolver.GetMappingProperty("joined"));
+
+        // The newest index decides, whether it defines the field as a property or as a runtime field.
+        Assert.IsType<KeywordProperty>(resolver.GetMappingProperty("promoted"));
+        Assert.IsType<KeywordProperty>(resolver.GetMappingProperty("changed"));
+        Assert.IsType<IpProperty>(resolver.GetMappingProperty("old_runtime"));
+    }
+
+    [Fact]
+    public void Create_WithRuntimeFieldsInCodeMapping_GivesWayToServerProperties()
+    {
+        // Arrange
+        var code = new TypeMapping
+        {
+            Runtime = new Dictionary<string, RuntimeField> { ["day"] = new(RuntimeFieldType.Keyword), ["total"] = new(RuntimeFieldType.Long) }
+        };
+        using var codeOnly = ElasticMappingResolver.Create(code);
+        using var merged = new ElasticMappingResolver(code, Inferrer, () => CreateTextOnlyMapping("total"));
+        using var failing = new ElasticMappingResolver(code, Inferrer, () => throw new InvalidOperationException("unavailable"));
+
+        // Act & Assert
+        Assert.IsType<KeywordProperty>(codeOnly.GetMappingProperty("day"));
+        Assert.IsType<LongNumberProperty>(codeOnly.GetMappingProperty("total"));
+        Assert.IsType<KeywordProperty>(merged.GetMappingProperty("day"));
+        Assert.IsType<TextProperty>(merged.GetMappingProperty("total"));
+        Assert.IsType<KeywordProperty>(failing.GetMappingProperty("day"));
+    }
+
+    [Fact]
     public void Create_WithRevisionResolverAndSeveralIndices_SeesMergedMappingLevelSettings()
     {
         // Arrange

@@ -187,6 +187,37 @@ public class OptionsAndPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task BuildFilter_WithDocument_BuildsWithoutModifyingIt()
+    {
+        // Arrange
+        var parser = new EntityFrameworkQueryParser(c =>
+        {
+            c.UseModel(_db.Model);
+            c.FieldMap = new FieldMap { { "who", "Name" } };
+        });
+        var asyncParser = new EntityFrameworkQueryParser(c =>
+        {
+            c.UseModel(_db.Model);
+            c.AsyncFieldResolver = (field, _, _) => ValueTask.FromResult<string?>(field == "who" ? "Name" : null);
+        });
+        var document = LuceneQuery.Parse("who:J* age:>30").Document;
+
+        // Act
+        var filter = parser.BuildFilter<Employee>(document);
+        var again = parser.BuildFilter<Employee>(document);
+        var asyncFilter = await asyncParser.BuildFilterAsync<Employee>(document, cancellationToken: TestContext.Current.CancellationToken);
+        var parsedFilter = parser.BuildFilter<Employee>(parser.Parse<Employee>("who:J*"));
+
+        // Assert
+        Assert.Equal(["Jane Smith"], _db.Employees.Where(filter).Names());
+        Assert.Equal(["Jane Smith"], _db.Employees.Where(again).Names());
+        Assert.Equal(["Jane Smith"], _db.Employees.Where(asyncFilter).Names());
+        Assert.Equal(["Jane Smith", "John Doe"], _db.Employees.Where(parsedFilter).Names());
+        Assert.Equal("who:J* age:>30", QueryStringBuilder.ToQueryString(document));
+        Assert.Throws<QueryValidationException>(() => parser.BuildFilter<Employee>(LuceneQuery.Parse("nope:1").Document));
+    }
+
+    [Fact]
     public async Task ValidateSortAsync_WithAsyncFieldResolver_ResolvesFieldsFirst()
     {
         var parser = new EntityFrameworkQueryParser(c =>

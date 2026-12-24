@@ -398,7 +398,8 @@ public class TermTranslationTests
         Assert.Equal(expectedMessage, Assert.Single(validation.ValidationErrors).Message);
         Assert.Equal(QueryErrorCode.LeadingWildcardNotAllowed, validation.ValidationErrors[0].Code);
         Assert.Equal(expectedMessage, Assert.Single(exception.Result.ValidationErrors).Message);
-        Assert.Equal("Invalid query: " + expectedMessage, exception.Message);
+        Assert.Equal($"Invalid query: [{query.IndexOf(term, StringComparison.Ordinal)}] {expectedMessage}", exception.Message);
+        Assert.Equal(query.IndexOf(term, StringComparison.Ordinal), exception.Position);
     }
 
     [Theory]

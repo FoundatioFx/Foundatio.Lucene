@@ -189,6 +189,31 @@ public class QueryParserBaseTests
         var parser = new TestQueryParser(configuration);
 
         Assert.Throws<InvalidOperationException>(() => parser.Process("a"));
+        Assert.Throws<InvalidOperationException>(() => parser.Validate("a", parser.CreateContext()));
+    }
+
+    [Theory]
+    [InlineData("a:1", 1)]
+    [InlineData("a:(1", 0)]
+    [InlineData("secret:1", 0)]
+    public async Task ValidateQuery_ProviderHook_RunsOnlyForValidQueries(string query, int expectedCalls)
+    {
+        // Arrange
+        var options = new QueryValidationOptions();
+        options.RestrictedFields.Add("secret");
+        var parser = new TestQueryParser(new TestQueryParserConfiguration { ValidationOptions = options, FieldMap = new FieldMap { { "a", "b" } } });
+
+        // Act
+        var result = parser.Validate(query, parser.CreateContext());
+        int calls = parser.Validated.Count;
+        var asyncResult = await parser.ValidateAsync(query, parser.CreateContext(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.False(result.IsValid);
+        Assert.False(asyncResult.IsValid);
+        Assert.Equal(expectedCalls, calls);
+        Assert.Equal(expectedCalls * 2, parser.Validated.Count);
+        Assert.All(parser.Validated, processed => Assert.Equal("b:1", processed));
     }
 
     [Fact]
@@ -1191,6 +1216,8 @@ public class QueryParserBaseTests
 
         public bool RequireResolution { get; init; }
 
+        public ConcurrentQueue<string> Validated { get; } = new();
+
         public QueryVisitorContext CreateContext(QueryOptionsBase? registered = null, QueryOptionsBase? options = null)
         {
             var context = new QueryVisitorContext();
@@ -1218,6 +1245,13 @@ public class QueryParserBaseTests
         public QueryValidationResult Validate(string query, QueryVisitorContext context) => ValidateQuery(query, context);
 
         public ValueTask<QueryValidationResult> ValidateAsync(string query, QueryVisitorContext context, CancellationToken cancellationToken) => ValidateQueryAsync(query, context, cancellationToken);
+
+        protected override void ValidateProcessedQuery(QueryDocument document, QueryVisitorContext context)
+        {
+            Validated.Enqueue(QueryStringBuilder.ToQueryString(document));
+            if (document.GetReferencedFields().Contains("b"))
+                context.ValidationResult.AddError("b can't be built");
+        }
 
         public List<SortField> Sort(string sort, QueryVisitorContext context) => ProcessSort(sort, context);
 

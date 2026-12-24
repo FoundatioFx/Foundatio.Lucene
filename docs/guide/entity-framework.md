@@ -32,6 +32,8 @@ Expression<Func<Employee, bool>> filter = parser.BuildFilter<Employee>("name:\"J
 var filter2 = parser.BuildFilter<Employee>("age:>=40", new EntityFrameworkQueryOptions { Model = db.Model });
 ```
 
+`BuildFilter` also takes a `QueryDocument`, such as a query you parsed once and cached or changed with a visitor. It isn't modified.
+
 ## Registering the parser with a DbContext
 
 `AddLuceneQuery` associates a parser with a context so `DbSet<T>.Where(query)` can find it:
@@ -129,7 +131,7 @@ c.SetDefaultFields(["Name", "Title", "Company.Name"], SearchOperator.StartsWith)
 | `Contains` | `Name.Contains("john") \|\| ...` |
 | `Equals` | `Name == "john" \|\| ...` |
 
-The operator applies to plain terms and phrases on string default fields; explicit wildcards (`jo*`, `j?hn`) keep their meaning. Default fields whose type can't hold the value are skipped, so `30` with default fields `Name` and `Age` searches both while `john` searches only `Name`; a value that fits none of them is an error. Default fields may use aliases. A query with fieldless terms and no default fields is an error.
+The operator applies to plain terms and phrases on string default fields; explicit wildcards (`jo*`, `j?hn`) keep their meaning. Default fields whose type can't hold the value are skipped, so `30` with default fields `Name` and `Age` searches both while `john` searches only `Name`; a value that fits none of them is an error. An empty phrase (`""`) matches nothing. Default fields may use aliases. A query with fieldless terms and no default fields is an error.
 
 A `SearchTokenizer` can rewrite the term for each default field, for example to normalize phone numbers. The field matches any token, and blank tokens never match:
 
@@ -183,7 +185,7 @@ c.SetDefaultTimeZone(TimeZoneInfo.FindSystemTimeZoneById("America/Chicago"));   
 c.SetDateTimeStorageTimeZone(TimeZoneInfo.Utc);                             // what DateTime columns hold (default UTC)
 ```
 
-- The time zone (default UTC) decides what `now/d` and `2024-01-31` mean. Offsets follow daylight-saving time for each bound. Set it per request with `EntityFrameworkQueryOptions.DefaultTimeZone`, or per range with `^`: `created:[2024-01-31 TO 2024-01-31]^"America/Chicago"`.
+- The time zone (default UTC) decides what `now/d` and `2024-01-31` mean. Offsets follow daylight-saving time for each bound. Set it per request with `EntityFrameworkQueryOptions.DefaultTimeZone`, or per range with `^`, as a time zone or an offset: `created:[2024-01-31 TO 2024-01-31]^"America/Chicago"`, `^"-06:00"`, or `^-6h`.
 - `DateTime` columns are assumed to hold UTC values; if they hold local wall-clock times, set `DateTimeStorageTimeZone`. `DateTimeOffset` columns are compared as instants.
 - `DateOnly` columns compare against the calendar date of each (rounded) bound in the query's time zone: `birthday:now-1d` is yesterday, and `birthday:[now-7d TO now]` covers the dates from seven days ago through today.
 
@@ -192,10 +194,10 @@ c.SetDateTimeStorageTimeZone(TimeZoneInfo.Utc);                             // w
 Fields with a SQL Server full-text index can be searched with `CONTAINS`:
 
 ```csharp
-c.AddFullTextFields("Employee.Name", "Title", "Company.Name");
+c.AddFullTextFields("Employee.Name", "Employee.Title", "Company.Name");
 ```
 
-An entry is either a field path from the queried entity (`Title`, `Company.Name`) or a declaring type and property (`Employee.Name`), which applies wherever that property is reached.
+An entry is either a declaring type and property (`Employee.Name`), which applies wherever that property is reached, or a field path from the queried entity (`Title`, `Manager.Name`). Prefer the first form: a path applies to every entity you query that has it, and SQL Server rejects `CONTAINS` on a column without a full-text index.
 
 | Query on a full-text field | Search condition |
 |---|---|
@@ -317,6 +319,7 @@ Include resolvers and asynchronous field resolvers run in a resolution phase bef
 var parser = new EntityFrameworkQueryParser(c => c.IncludeResolver = (name, context, ct) => savedQueries.GetAsync(name, ct));
 
 var query = await db.Employees.WhereAsync("@include:engineers -status:Terminated", parser, cancellationToken: ct);
+var sorted = await query.OrderByAsync("-hiredate", parser, cancellationToken: ct);
 var filter = await parser.BuildFilterAsync<Employee>("@include:engineers", new() { Model = db.Model }, ct);
 ```
 

@@ -24,14 +24,17 @@ namespace Foundatio.Lucene.Elasticsearch;
 /// mapping changed (fields created by dynamic templates only exist after the first document that uses them is
 /// indexed), so it triggers a reload, at most once per <see cref="UnmappedFieldRefreshInterval"/>. Asynchronous
 /// reloads happen in <see cref="EnsureFieldsAsync"/>; synchronous lookups only reload through a synchronous
-/// loader. A load that finds a requested field missing counts as that field's reload attempt.</para>
+/// loader. A load that finds a requested field missing counts as that field's reload attempt. A field supplied by a
+/// <see cref="RuntimeFieldResolver"/> only triggers a reload once the mapping is a minute old.</para>
 /// <para><b>Failed loads.</b> A failed load is logged and retried after <see cref="UnmappedFieldRefreshInterval"/>;
 /// until then lookups use the last mapping that was loaded, or else the code mapping. With neither, every field would
 /// look unmapped, so loading and lookups throw <see cref="InvalidOperationException"/> instead. An index that doesn't
 /// exist is not a failure: it has no mapped fields.</para>
 /// <para><b>Merging.</b> The server mapping is authoritative. A code property contributes its children
 /// (multi-fields or object properties) only when the server property has the same client property type, and
-/// code-only properties are included. Neither mapping is modified. Dynamic templates are not simulated.</para>
+/// code-only properties are included. Neither mapping is modified. Dynamic templates are not simulated. Runtime fields
+/// defined in a mapping are included as properties of their type and, as in Elasticsearch, take the place of a property
+/// with the same name; <c>lookup</c> runtime fields can't be searched and are left out.</para>
 /// <para><b>Lookup.</b> Dotted names are walked part by part, matching each part exactly first and then ignoring
 /// case, and the result uses the canonical mapped spelling. Multi-fields and object or nested properties are
 /// both children.</para>
@@ -41,6 +44,7 @@ namespace Foundatio.Lucene.Elasticsearch;
 public sealed class ElasticMappingResolver : IDisposable
 {
     private static readonly TimeSpan _suppressedRefreshWarningInterval = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _runtimeFieldRefreshInterval = TimeSpan.FromMinutes(1);
 
     private readonly TypeMapping? _codeMapping;
     private readonly bool _hasCodeMapping;
@@ -82,14 +86,19 @@ public sealed class ElasticMappingResolver : IDisposable
         Func<CancellationToken, Task<TypeMapping?>>? getMappingAsync, TimeProvider? timeProvider, ILogger? logger)
     {
         _codeMapping = codeMapping;
-        _hasCodeMapping = codeMapping?.Properties?.Any() == true;
+        _hasCodeMapping = codeMapping is { Properties: { } properties } && properties.Any() || codeMapping?.Runtime is { Count: > 0 };
         _inferrer = inferrer;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
 
         var merger = new MappingMerger(inferrer, CopyPropertyMetadata);
-        _cache = new MappingCache(getMapping, getMappingAsync, serverMapping => merger.Merge(_codeMapping?.Properties, serverMapping?.Properties),
-            _timeProvider, _logger);
+        _cache = new MappingCache(getMapping, getMappingAsync, Merge, _timeProvider, _logger);
+
+        MergedProperties? Merge(TypeMapping? serverMapping)
+        {
+            var merged = merger.Merge(IndexRuntimeFields.AddTo(_codeMapping?.Properties, _codeMapping?.Runtime), serverMapping?.Properties);
+            return IndexRuntimeFields.Overlay(merged, serverMapping?.Runtime);
+        }
     }
 
     /// <summary>A shared resolver with an empty mapping: every field is unmapped and no I/O is ever performed.</summary>
@@ -245,7 +254,7 @@ public sealed class ElasticMappingResolver : IDisposable
             if (loadResult == LoadResult.Updated)
                 _cache.ArmThrottle();
         }
-        else if (snapshot.IsLoaded && _cache.HasServerLoader)
+        else if (snapshot.IsLoaded && _cache.HasServerLoader && !missing.TrueForAll(field => IsKnownRuntimeField(field, snapshot)))
         {
             loadResult = await _cache.LoadAsync(snapshot, cancellationToken).ConfigureAwait(false);
             if (loadResult == LoadResult.Updated)
@@ -648,7 +657,7 @@ public sealed class ElasticMappingResolver : IDisposable
                 if (loadResult == LoadResult.Updated)
                     _cache.ArmThrottle();
             }
-            else if (snapshot.IsLoaded && _cache.HasSynchronousLoader)
+            else if (snapshot.IsLoaded && _cache.HasSynchronousLoader && !IsKnownRuntimeField(field, snapshot))
             {
                 loadResult = _cache.Load(snapshot);
                 if (loadResult == LoadResult.Updated)
@@ -733,6 +742,16 @@ public sealed class ElasticMappingResolver : IDisposable
             $"The Elasticsearch mapping load started by another caller did not complete within {MappingRefreshWaitTimeout}. Increase {nameof(MappingRefreshWaitTimeout)} if the mapping fetch is expected to take longer.");
     }
 
+    /// <summary>
+    /// Records that an unmapped field is a runtime field, so looking it up again doesn't reload a recent mapping.
+    /// </summary>
+    internal void MarkRuntimeField(string field) => _cache.Current.MarkRuntimeField(field);
+
+    private bool IsKnownRuntimeField(string field, MappingSnapshot snapshot)
+    {
+        return snapshot.IsRuntimeField(field) && _timeProvider.GetUtcNow().UtcDateTime - snapshot.CreatedUtc < _runtimeFieldRefreshInterval;
+    }
+
     /// <summary>Returns the fields that are not mapped in <paramref name="snapshot"/>, or <see langword="null"/> when all are.</summary>
     private List<string>? FindMissingFields(IReadOnlyCollection<string> fields, MappingSnapshot snapshot)
     {
@@ -775,7 +794,7 @@ public sealed class ElasticMappingResolver : IDisposable
 
     private static ElasticFieldMapping Resolve(string field, string? parentPath, MergedProperties? properties, IReadOnlyList<string>? nestedPathChain)
     {
-        ElasticFieldMapping? unmapped = null;
+        ElasticFieldMapping? fallback = null;
         int separator = -1;
 
         // A mapped name can itself contain dots (subobjects: false), so longer names are tried when shorter ones don't lead to a field.
@@ -786,17 +805,19 @@ public sealed class ElasticMappingResolver : IDisposable
             if (properties!.TryGetNode(name, out var matched))
             {
                 var mapping = Resolve(matched, separator < 0 ? null : field[(separator + 1)..], parentPath, nestedPathChain);
-                if (mapping.Found)
+                if (mapping is { Found: true, IsFlattenedKey: false })
                     return mapping;
 
-                unmapped ??= mapping;
+                // Any name below a flattened field is one of its keys, so a field mapped with the full name comes first.
+                if (fallback is null || !fallback.Found && mapping.Found)
+                    fallback = mapping;
             }
 
             if (separator < 0)
                 break;
         }
 
-        return unmapped ?? new ElasticFieldMapping(parentPath is null ? field : $"{parentPath}.{field}", null, null, nestedPathChain);
+        return fallback ?? new ElasticFieldMapping(parentPath is null ? field : $"{parentPath}.{field}", null, null, nestedPathChain);
     }
 
     private static ElasticFieldMapping Resolve(MergedNode node, string? remainder, string? parentPath, IReadOnlyList<string>? nestedPathChain)

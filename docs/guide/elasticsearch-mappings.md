@@ -43,6 +43,7 @@ When the mapping has not been loaded, a synchronous lookup loads it with the syn
 ## Refresh behavior
 
 - A field that is missing from the loaded mapping triggers a reload, at most once per `UnmappedFieldRefreshInterval` (default 5 seconds). Fields created by dynamic templates only appear after a document using them is indexed, so this is how they are discovered. Dynamic templates are not simulated.
+- A field that a [`RuntimeFieldResolver`](./elasticsearch#runtime-fields) supplies is expected to be missing, so it only triggers a reload once the loaded mapping is a minute old.
 - Synchronous lookups only reload through a synchronous loader and never wait for an asynchronous load.
 - Concurrent loads are coalesced; callers wait up to `MappingRefreshWaitTimeout` (default 30 seconds) to join a load someone else started.
 - A failed reload, including one after `RefreshMapping()`, keeps the last good mapping and is retried after the interval.
@@ -58,6 +59,7 @@ When the mapping has not been loaded, a synchronous lookup loads it with the syn
 ## Merging rules
 
 - The server mapping is authoritative. A code property contributes its sub-fields or object properties only when the server property has the same type, and code-only properties are included. Neither mapping is modified.
+- Runtime fields in a mapping's `runtime` section count as mapped fields of their type and, as in Elasticsearch, replace a property with the same name. `lookup` runtime fields can't be searched, so they are left out.
 - When the target is an alias or pattern that resolves to several indices, their mappings are merged in descending order of index name, so for date or rollover suffixed indices the newest index wins type conflicts (which are logged). Fields that exist in only some indices are included.
 - Field names match exactly first and then ignoring case, and results use the mapped spelling.
 

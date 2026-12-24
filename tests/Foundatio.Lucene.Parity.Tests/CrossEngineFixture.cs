@@ -66,7 +66,7 @@ public class CrossEngineFixture : IAsyncLifetime
 
         // Testcontainers.Elasticsearch does not yet support 9.x, so build the container directly
         // (mirrors the Elasticsearch.Tests fixture).
-        _es = new ContainerBuilder("docker.elastic.co/elasticsearch/elasticsearch:9.0.0")
+        _es = new ContainerBuilder("docker.elastic.co/elasticsearch/elasticsearch:9.5.0")
             .WithPortBinding(ElasticsearchPort, true)
             .WithEnvironment("discovery.type", "single-node")
             .WithEnvironment("ELASTIC_PASSWORD", EsPassword)

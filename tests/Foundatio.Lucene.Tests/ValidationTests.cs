@@ -399,6 +399,22 @@ public class ValidationTests
     }
 
     [Fact]
+    public void Run_UnresolvedDefaultField_IsReportedLikeAWrittenOne()
+    {
+        var context = new QueryVisitorContext
+        {
+            DefaultFields = ["known", "unknown"],
+            FieldResolver = (field, _) => field == "known" ? "known" : null,
+            ValidationOptions = new QueryValidationOptions { AllowUnresolvedFields = false }
+        };
+
+        var result = ValidationVisitor.Run(LuceneQuery.Parse("hello").Document, context);
+
+        Assert.Equal(["unknown"], result.UnresolvedFields);
+        Assert.Equal(QueryErrorCode.UnresolvedField, Assert.Single(result.ValidationErrors).Code);
+    }
+
+    [Fact]
     public void Run_UnresolvedFieldsAllowedByDefault_IsValid()
     {
         var context = new QueryVisitorContext();
@@ -571,7 +587,8 @@ public class ValidationTests
         var exception = Assert.Throws<QueryValidationException>(result.ThrowIfInvalid);
 
         // Assert
-        Assert.Equal("Invalid sort: bad field", exception.Message);
+        Assert.Equal("Invalid sort: [3] bad field", exception.Message);
+        Assert.Equal(3, exception.Position);
         Assert.Same(result, exception.Result);
         Assert.Single(exception.Errors);
         Assert.Equal(QueryErrorCode.FieldRestricted, exception.ErrorCode);

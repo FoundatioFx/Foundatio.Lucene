@@ -91,15 +91,14 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         if (clone)
             document = document.CloneDocument();
 
-        var processed = BaseConfiguration.QueryVisitor.Accept(document, context) as QueryDocument
-            ?? throw new InvalidOperationException("A query visitor replaced the query document with a different node type.");
-
+        var processed = RunQueryVisitors(document, context);
         context.ValidationResult.ThrowIfInvalid();
         return processed;
     }
 
     /// <summary>
-    /// Validates query text using the full pipeline (includes and field resolution included) without building it.
+    /// Validates query text using the full pipeline (includes and field resolution included) without building it, then
+    /// calls <see cref="ValidateProcessedQuery"/> when no problem was found.
     /// </summary>
     protected QueryValidationResult ValidateQuery(string query, TContext context)
     {
@@ -112,9 +111,29 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
             context.ValidationResult.AddError(error.Message, error.Position, error.Code);
 
         if (context.ValidationResult.IsValid)
-            BaseConfiguration.QueryVisitor.Accept(parsed.Document, context);
+        {
+            var processed = RunQueryVisitors(parsed.Document, context);
+            if (context.ValidationResult.IsValid)
+                ValidateProcessedQuery(processed, context);
+        }
 
         return FinishValidation(context);
+    }
+
+    /// <summary>
+    /// Provider hook for checks that need the processed query, such as whether it can be built. Add the problems to the
+    /// context's validation result. Only called for a query that is valid so far.
+    /// </summary>
+    /// <param name="document">The query after the visitor pipeline has run.</param>
+    /// <param name="context">The context to report problems on.</param>
+    protected virtual void ValidateProcessedQuery(QueryDocument document, TContext context)
+    {
+    }
+
+    private QueryDocument RunQueryVisitors(QueryDocument document, TContext context)
+    {
+        return BaseConfiguration.QueryVisitor.Accept(document, context) as QueryDocument
+            ?? throw new InvalidOperationException("A query visitor replaced the query document with a different node type.");
     }
 
     /// <summary>
@@ -379,7 +398,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
     private async ValueTask<QueryDocument> ExpandAsync(QueryDocument document, QueryType type, TContext context, CancellationToken cancellationToken)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        bool hasIncludes = await ResolveIncludesAsync(document, type, context, seen, cancellationToken).ConfigureAwait(false);
+        bool hasIncludes = await ResolveIncludesAsync(document, context, seen, cancellationToken).ConfigureAwait(false);
 
         var visitors = GetVisitor(type).Visitors.TakeWhile(v => v is not (FieldResolverQueryVisitor or ValidationVisitor)).ToList();
         if (!hasIncludes && visitors.TrueForAll(v => ReferenceEquals(v, IncludeVisitor.Instance)))
@@ -391,7 +410,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         {
             // Visitors that run before includes are expanded can add references.
             if (i > 0 && visitors[i] is IncludeVisitor)
-                await ResolveIncludesAsync(expanded, type, context, seen, cancellationToken).ConfigureAwait(false);
+                await ResolveIncludesAsync(expanded, context, seen, cancellationToken).ConfigureAwait(false);
 
             var previous = context.SwapState(state);
             try
@@ -414,14 +433,14 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
     /// <summary>
     /// Fetches the includes a document references, and the includes those reference. Returns whether there are any.
     /// </summary>
-    private static async ValueTask<bool> ResolveIncludesAsync(QueryNode document, QueryType type, TContext context, HashSet<string> seen, CancellationToken cancellationToken)
+    private static async ValueTask<bool> ResolveIncludesAsync(QueryNode document, TContext context, HashSet<string> seen, CancellationToken cancellationToken)
     {
         var resolver = context.IncludeResolver;
         if (resolver is null && context.Includes is null)
             return false;
 
         var pending = new List<string>();
-        CollectIncludeNames(document, type, context, pending);
+        IncludeVisitor.CollectIncludeNames(document, context, pending);
         if (pending.Count == 0)
             return false;
 
@@ -464,7 +483,7 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
                 if (!parsed.IsSuccess)
                     continue;
 
-                CollectIncludeNames(parsed.Document, type, context, pending);
+                IncludeVisitor.CollectIncludeNames(parsed.Document, context, pending);
             }
         }
 
@@ -481,41 +500,6 @@ public abstract class QueryParserBase<TContext> where TContext : QueryVisitorCon
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return (name, null, ex);
-        }
-    }
-
-    private static void CollectIncludeNames(QueryNode root, QueryType type, TContext context, List<string> names)
-    {
-        var stack = new Stack<QueryNode>();
-        stack.Push(root);
-        while (stack.TryPop(out var node))
-        {
-            switch (node)
-            {
-                case FieldQueryNode field when IncludeVisitor.IsInclude(field):
-                    if (context.ShouldSkipInclude?.Invoke(field, context) != true && IncludeVisitor.GetIncludeName(field) is { Length: > 0 } name)
-                        names.Add(name);
-                    break;
-                case FieldQueryNode { Query: { } query } when type != QueryType.Aggregation:
-                    stack.Push(query);
-                    break;
-                case QueryDocument { Query: { } query }:
-                    stack.Push(query);
-                    break;
-                case GroupNode { Query: { } query }:
-                    stack.Push(query);
-                    break;
-                case NotNode { Query: { } query }:
-                    stack.Push(query);
-                    break;
-                case BooleanQueryNode boolean:
-                    for (int i = boolean.Clauses.Count - 1; i >= 0; i--)
-                    {
-                        if (boolean.Clauses[i].Query is { } clauseQuery)
-                            stack.Push(clauseQuery);
-                    }
-                    break;
-            }
         }
     }
 

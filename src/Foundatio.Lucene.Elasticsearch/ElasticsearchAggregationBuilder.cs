@@ -136,6 +136,8 @@ internal static class ElasticsearchAggregationBuilder
                 return null;
             }
 
+            RejectUnknownModifiers(expression);
+
             string field = GetAggregationField(expression.Field);
             // The type of the field that is aggregated: the keyword sub-field of a text field is a keyword.
             string? fieldType = (field != expression.Field ? GetMapping(field)?.Property?.Type : null)
@@ -186,6 +188,20 @@ internal static class ElasticsearchAggregationBuilder
                     _result.AddError($"Unknown aggregation type '{expression.Type}'.", expression.Position);
                     return null;
             }
+        }
+
+        private void RejectUnknownModifiers(AggregationExpression expression)
+        {
+            string[] allowed = expression.Type switch
+            {
+                AggregationTypes.Terms => ["include", "exclude", "missing", "min"],
+                AggregationTypes.TopHits => ["include", "exclude"],
+                AggregationTypes.DateHistogram => ["missing", "offset"],
+                _ => []
+            };
+
+            foreach (var modifier in expression.Modifiers.Where(m => !allowed.Contains(m.Name, StringComparer.OrdinalIgnoreCase)))
+                _result.AddError($"Unknown modifier '@{modifier.Name}' for {expression.Type} aggregation {expression.Name}.", modifier.Position);
         }
 
         private double ReadPositiveInterval(AggregationExpression expression)
@@ -388,9 +404,6 @@ internal static class ElasticsearchAggregationBuilder
                         break;
                     case "min":
                         terms.MinDocCount = ReadInt(expression, modifier.Value, "@min");
-                        break;
-                    default:
-                        _result.AddError($"Unknown modifier '@{modifier.Name}' for terms aggregation {expression.Name}.", modifier.Position);
                         break;
                 }
             }

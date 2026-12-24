@@ -94,7 +94,7 @@ The `Async` methods run a resolution phase before building:
 5. Run provider lookups (Elasticsearch mappings, runtime fields, geo locations, nested filters).
 6. Run the synchronous pipeline (visitors included) and build.
 
-Resolvers receive the context, so per-request data is available to them. When one throws, the query fails with a validation error that says what couldn't be resolved but not why; the original exception is the `InnerException` (and `QueryValidationError.Exception`), so log it. A query may need at most `MaxResolverLookups` (default 1,000) lookups from each resolver.
+Resolvers receive the context, so per-request data is available to them. The calls one expression needs from a resolver run at the same time, so a resolver must not share something that can't be used concurrently, such as a `DbContext`. When one throws, the query fails with a validation error that says what couldn't be resolved but not why; the original exception is the `InnerException` (and `QueryValidationError.Exception`), so log it. A query may need at most `MaxResolverLookups` (default 1,000) lookups from each resolver.
 
 The synchronous methods throw `InvalidOperationException` when a resolver is configured, so they never wait for one. The only thing that can block is an Elasticsearch mapping that a client-based `ElasticMappingResolver` still has to load; see [Loading and lookups](./elasticsearch-mappings#loading-and-lookups). Step 3 means these visitors run twice; see [Async lookups](./custom-visitors#async-lookups).
 

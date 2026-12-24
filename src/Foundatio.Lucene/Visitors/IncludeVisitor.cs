@@ -62,7 +62,7 @@ public class IncludeVisitor : QueryVisitor
     protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
     {
         if (!IsInclude(node))
-            return context.QueryType == QueryType.Aggregation ? node : base.Visit(node, context);
+            return CanContainIncludes(context) ? base.Visit(node, context) : node;
 
         string? name = GetIncludeName(node);
         var result = context.ValidationResult;
@@ -73,7 +73,7 @@ public class IncludeVisitor : QueryVisitor
         }
 
         result.ReferencedIncludes.Add(name);
-        if (context.ShouldSkipInclude?.Invoke(node, context) == true)
+        if (IsSkipped(node, context))
             return node;
 
         var state = GetState(context);
@@ -158,6 +158,14 @@ public class IncludeVisitor : QueryVisitor
     }
 
     /// <summary>
+    /// Adds the names of the includes that expanding <paramref name="node"/> would look up to <paramref name="names"/>.
+    /// </summary>
+    internal static void CollectIncludeNames(QueryNode node, IQueryVisitorContext context, List<string> names)
+    {
+        new IncludeNameCollector(names).Accept(node, context);
+    }
+
+    /// <summary>
     /// Finds an include by its exact name, or otherwise by the first name that only differs by case.
     /// </summary>
     internal static bool TryFindInclude(IReadOnlyDictionary<string, string>? includes, string name, out string key, out string? text)
@@ -181,6 +189,13 @@ public class IncludeVisitor : QueryVisitor
 
         return false;
     }
+
+    /// <summary>
+    /// Whether fields can contain references: inside an aggregation <c>@include</c> is a modifier.
+    /// </summary>
+    private static bool CanContainIncludes(IQueryVisitorContext context) => context.QueryType != QueryType.Aggregation;
+
+    private static bool IsSkipped(FieldQueryNode node, IQueryVisitorContext context) => context.ShouldSkipInclude?.Invoke(node, context) == true;
 
     private static bool ExceedsMaxDepth(IncludeState state, QueryNode node, IQueryVisitorContext context)
     {
@@ -233,6 +248,20 @@ public class IncludeVisitor : QueryVisitor
         context ??= new QueryVisitorContext();
         context.Includes = includes;
         return (QueryDocument)Instance.Accept(document, context);
+    }
+
+    private sealed class IncludeNameCollector(List<string> names) : QueryVisitor
+    {
+        protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
+        {
+            if (!IsInclude(node))
+                return CanContainIncludes(context) ? base.Visit(node, context) : node;
+
+            if (!IsSkipped(node, context) && GetIncludeName(node) is { Length: > 0 } name)
+                names.Add(name);
+
+            return node;
+        }
     }
 
     private sealed class IncludeState

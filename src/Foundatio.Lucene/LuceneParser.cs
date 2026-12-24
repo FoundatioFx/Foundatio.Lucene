@@ -459,13 +459,24 @@ internal sealed class LuceneParser
         if (token.Type is TokenType.QuotedString)
         {
             Advance();
-            value = token.HasEscapes ? QueryText.UnescapeMemory(token.Value) : token.Value;
+            value = ReadBound(token);
             return true;
         }
 
         AddError("Expected a range bound", token, QueryErrorCode.InvalidRange);
         value = default;
         return false;
+    }
+
+    /// <summary>
+    /// Reads the text of a bound. An empty one is an error, because it would make the range unbounded.
+    /// </summary>
+    private ReadOnlyMemory<char> ReadBound(Token token)
+    {
+        if (token.Value.IsEmpty)
+            AddError("A range bound can't be empty; use * for a range without a bound", token, QueryErrorCode.InvalidRange);
+
+        return token.HasEscapes ? QueryText.UnescapeMemory(token.Value) : token.Value;
     }
 
     private RangeNode ParseShortRange()
@@ -487,7 +498,7 @@ internal sealed class LuceneParser
         {
             var token = Current;
             Advance();
-            value = token.HasEscapes ? QueryText.UnescapeMemory(token.Value) : token.Value;
+            value = ReadBound(token);
         }
         else
         {

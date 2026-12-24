@@ -145,14 +145,10 @@ public class QueryValidationResult
     public List<QueryValidationError> ValidationErrors => _validationErrors ??= [];
 
     /// <summary>
-    /// A description of the errors, or an empty string when valid.
+    /// A description of the errors, one per line, each starting with its position when it has one (<c>[12] ...</c>), or an
+    /// empty string when valid.
     /// </summary>
-    public string Message => (_validationErrors?.Count ?? 0) switch
-    {
-        0 => string.Empty,
-        1 => ValidationErrors[0].Message,
-        _ => string.Join(Environment.NewLine, ValidationErrors.Select(e => e.ToString()))
-    };
+    public string Message => IsValid ? string.Empty : string.Join(Environment.NewLine, ValidationErrors.Select(e => e.ToString()));
 
     /// <summary>
     /// Fields referenced by the query, as written (before alias resolution). Terms without a field reference
@@ -255,7 +251,7 @@ public class QueryValidationResult
 /// A single validation error.
 /// </summary>
 /// <param name="Message">A description of the problem.</param>
-/// <param name="Position">The 0-based position in the source text, or -1 when unknown.</param>
+/// <param name="Position">The 0-based position in the source text, or -1 when the error is not about one place, such as a field that isn't allowed.</param>
 /// <param name="Code">The error classification.</param>
 public sealed record QueryValidationError(string Message, int Position = -1, QueryErrorCode Code = QueryErrorCode.ValidationError)
 {

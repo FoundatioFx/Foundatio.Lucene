@@ -116,6 +116,17 @@ public class DateQueryTests : IDisposable
     }
 
     [Theory]
+    [InlineData("-6h", new[] { 2, 3 })]
+    [InlineData("\"-06:00\"", new[] { 2, 3 })]
+    [InlineData("-360m", new[] { 2, 3 })]
+    [InlineData("Z", new[] { 2 })]
+    [InlineData("\"+00:00\"", new[] { 2 })]
+    public void BuildFilter_WithOffsetModifier_UsesThatOffsetForTheRange(string offset, int[] expected)
+    {
+        Assert.Equal(expected, _db.TypeSamples.Where($"datetime:[2024-01-31 TO 2024-01-31]^{offset}", _parser).Ids());
+    }
+
+    [Theory]
     [InlineData("nullabledatetime:2024-03-10", new[] { 3 })]
     [InlineData("nullabledatetime:[2024-03-10T01:00 TO 2024-03-10T03:30]", new[] { 3 })]
     [InlineData("nullabledatetime:[2024-03-10T01:00 TO 2024-03-10T03:30}", new int[0])]
@@ -177,6 +188,8 @@ public class DateQueryTests : IDisposable
     [Theory]
     [InlineData("America")]
     [InlineData("Nope")]
+    [InlineData("+15h")]
+    [InlineData("90s")]
     public void ValidateQuery_WithUnknownTimeZone_ReturnsError(string timeZone)
     {
         var result = _parser.ValidateQuery<TypeSample>($"datetime:[2024 TO 2025]^{timeZone}", new EntityFrameworkQueryOptions { Model = _db.Model });

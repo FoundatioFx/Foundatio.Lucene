@@ -17,7 +17,7 @@ changes from Foundatio.Parsers.
 - New context-aware lexer and recursive-descent parser. Parsing is linear, never throws for malformed input, and
   reports every problem with position, line, and column: unexpected tokens, dangling operators, unmatched
   parentheses and brackets, unterminated phrases and regular expressions, trailing escapes, operators after a
-  field's colon, empty groups, and duplicate modifiers. Nothing is silently dropped.
+  field's colon, empty groups, empty range bounds, and duplicate modifiers. Nothing is silently dropped.
 - Precisely defined semantics: precedence NOT > AND > OR; default operator **AND** (like Foundatio.Parsers);
   `+`/`-` follow Lucene; `NOT` excludes like `-` except as an alternative of an explicit OR (`a OR NOT b`).
 - `TO` is a keyword only inside ranges; `..` range delimiter; negative numbers in ranges and comparisons; unquoted
@@ -77,6 +77,8 @@ changes from Foundatio.Parsers.
   `MaxIncludeDepth`, `MaxIncludeExpansions`; `QueryOperations` names for query operations.
 - `MaxResolverLookups` (default 1,000) limits the lookups one expression may need from each asynchronous resolver, and
   field rules are checked on names as written before any of them run.
+- `QueryValidationResult.Message` starts every error with its position, and `QueryValidationException.Position` is that
+  of the first error.
 - Exceptions thrown by resolvers become validation errors with a generic message; the original is the
   `InnerException` and `QueryValidationError.Exception`.
 - `QueryValidator.ValidateSort` and `ValidateAggregations`; the `Validate` methods no longer modify the options
@@ -89,6 +91,8 @@ changes from Foundatio.Parsers.
 - Elasticsearch rounding of dates with missing components for upper bounds, up to the last date .NET supports
   (`9999-12-31` works as an open end); date math that overflows is an error; culture-invariant parsing; overloads that
   take an explicit `now` and time zone.
+- `DateMath.TryParseUtcOffset` reads UTC offsets (`+05:30`, `-5h`), which the Entity Framework provider also accepts as
+  the time zone of a range.
 - `DateMathEvaluatorVisitor` reads the clock once per query and can be limited to date fields.
 
 ### Elasticsearch
@@ -106,8 +110,10 @@ changes from Foundatio.Parsers.
 - Geo distance and bounding box queries with an asynchronous `GeoLocationResolver`.
 - Date ranges with default and per-range time zones.
 - Runtime fields via `RuntimeFieldResolver`, which can be turned off per request with `EnableRuntimeFieldResolver`.
+  Runtime fields defined in the index mapping count as mapped fields.
+- The runtime field, geo location, and nested filter lookups of an expression run at the same time.
 - Aggregations (`BuildAggregations`) and sorts (`BuildSort`) for every Foundatio.Parsers aggregation type and
-  modifier, and geo distance sorts (`location:"51.5,-0.12"`).
+  modifier, and geo distance sorts (`location:"51.5,-0.12"`). Modifiers an aggregation type doesn't support are errors.
 - `node.SetSort(...)` and `node.SetAggregation(...)` let visitors supply custom sorts and aggregations, including
   aggregation types the provider doesn't know.
 - `ValidateSortAsync` and `ValidateAggregationsAsync` for parsers with asynchronous resolvers. `ValidateQuery` reports
@@ -121,7 +127,8 @@ changes from Foundatio.Parsers.
 ### Entity Framework Core
 
 - Rebuilt on the shared engine: field maps, includes, date math, validation, and the async resolution phase
-  (`BuildFilterAsync`, `WhereAsync`, `ValidateQueryAsync`, `BuildSortAsync`).
+  (`BuildFilterAsync`, `WhereAsync`, `OrderByAsync`, `ValidateQueryAsync`, `BuildSortAsync`).
+- `BuildFilter` also accepts a parsed `QueryDocument`, which it doesn't modify.
 - Lucene boolean semantics matching the Elasticsearch provider.
 - Sorting: `query.OrderBy(sort, parser)`, `BuildSort<T>`, `TryBuildSort<T>`, and `ValidateSort<T>`. A null or blank
   `OrderBy` sort leaves the order unchanged.

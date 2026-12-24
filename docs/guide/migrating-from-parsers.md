@@ -129,7 +129,7 @@ Most queries behave exactly as before. These are the intentional differences, mo
 | Sort `_score`, `_doc` | field sorts on fields named `_score` and `_doc` | score and index-order sorts |
 | Date histogram `@missing:date` | parsed in local time | parsed as UTC |
 | Date histogram written as a term (`date:created`) | no time zone | the default time zone, like the group form |
-| Unknown terms modifiers, invalid intervals and offsets, out-of-range percentiles | ignored or passed through | validation errors |
+| Unknown aggregation modifiers (`@missing` on `min`), invalid intervals and offsets, out-of-range percentiles | ignored or passed through | validation errors |
 | `_missing_` on a nested field (`_missing_:children.name`) | some nested document lacks the field, so documents without nested documents didn't match | no nested document has the field, like the Entity Framework provider and the SQL provider in Foundatio.Parsers |
 | A bare `*` with default fields | `exists` on a single default field, or `query_string` over several | match all (`field:(*)` is an `exists` query on the field, as before) |
 | `node.SetQuery(...)` on a group | the custom query was combined with the group's children | the custom query replaces the group's query |
@@ -138,7 +138,7 @@ Most queries behave exactly as before. These are the intentional differences, mo
 | A `null` query, sort, or aggregation string | treated as empty | `ArgumentNullException` (the EF `Where(query, parser)` and `OrderBy(sort, parser)` extensions still treat null or blank as no filter or sort) |
 | `NestedPathResolver` | static helper class | `resolver.GetMapping(field, followAlias: true)` has the `NestedPath` and `NestedPathChain` |
 
-The syntax itself is a superset, except for boosts on `*` (`title:*^2`, which is a syntax error): everything else Foundatio.Parsers accepted is accepted, and a few things it rejected now work, such as unquoted times in values (`time:10:30:00`) and escaping any character. In a field group a number before a colon starts a time, so a field with a numeric name needs a backslash there: `obj:(\404:x)`.
+The syntax itself is a superset, except for boosts on `*` (`title:*^2`) and empty range bounds (`price:["" TO 5]`), which are syntax errors: everything else Foundatio.Parsers accepted is accepted, and a few things it rejected now work, such as unquoted times in values (`time:10:30:00`) and escaping any character. In a field group a number before a colon starts a time, so a field with a numeric name needs a backslash there: `obj:(\404:x)`.
 
 ## SqlQueries to Entity Framework
 
@@ -152,7 +152,7 @@ The syntax itself is a superset, except for boosts on `*` (`title:*^2`, which is
 | `c.SetDefaultFields(fields, SqlSearchOperator.Contains)` | `c.SetDefaultFields(fields, SearchOperator.Contains)` |
 | `c.SetFullTextFields([...])` | `c.AddFullTextFields(...)` |
 | `c.SetSearchTokenizer(...)` | `c.UseSearchTokenizer(...)` |
-| `c.SetDateTimeParser(...)` / `SetDateOnlyParser(...)` | dates are parsed as ISO 8601 and date math with the invariant culture; `c.SetDefaultTimeZone(...)`, `c.SetDateTimeStorageTimeZone(...)`, and `c.TimeProvider` control how they're interpreted. For other formats, rewrite values in a visitor or register the field with a custom expression builder |
+| `c.SetDateTimeParser(...)` / `SetDateOnlyParser(...)` | dates are parsed as ISO 8601 and date math with the invariant culture (slash dates are month first: `01/02/2024` is January 2); `c.SetDefaultTimeZone(...)`, `c.SetDateTimeStorageTimeZone(...)`, and `c.TimeProvider` control how they're interpreted. For other formats, rewrite values in a visitor or register the field with a custom expression builder |
 | `context.Fields` (every queryable field) | `parser.GetField<T>(name)` for a single field |
 | `c.UseIncludes(..., includeName)` | the include field is always `@include` |
 | `c.SetFieldDepth(n)` | `c.SetMaxFieldDepth(n)` |

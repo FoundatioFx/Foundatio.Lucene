@@ -446,6 +446,10 @@ internal sealed class FilterExpressionBuilder
 
     private Expression? BuildStringValue(Expression member, EntityFieldInfo field, string text, SearchOperator op, QueryNode node)
     {
+        // Every string starts with and contains the empty string, but a search for nothing matches nothing.
+        if (text.Length == 0 && op != SearchOperator.Equals)
+            return ExpressionHelpers.False;
+
         if (field.IsFullTextSearch)
             return BuildFullText(member, field, text, prefix: op != SearchOperator.Equals, node);
 
@@ -691,6 +695,13 @@ internal sealed class FilterExpressionBuilder
 
     private static bool TryFindTimeZone(string id, out TimeZoneInfo timeZone)
     {
+        // .NET time zones have offsets of whole minutes up to 14 hours.
+        if (DateMath.TryParseUtcOffset(id, out var offset) && offset.Duration() <= TimeSpan.FromHours(14) && offset.Ticks % TimeSpan.TicksPerMinute == 0)
+        {
+            timeZone = TimeZoneInfo.CreateCustomTimeZone(id, offset, id, id);
+            return true;
+        }
+
         try
         {
             timeZone = TimeZoneInfo.FindSystemTimeZoneById(id);

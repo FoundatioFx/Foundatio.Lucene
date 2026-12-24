@@ -106,7 +106,7 @@ internal sealed class ElasticsearchMappingLoader
         var primaryMapping = indices[0].Value.Mappings;
         var properties = primaryMapping.Properties;
         for (int i = 1; i < indices.Count; i++)
-            properties = merger.MergeToProperties(indices[i].Value.Mappings.Properties, properties);
+            properties = merger.MergeToProperties(IndexRuntimeFields.AddTo(indices[i].Value.Mappings.Properties, indices[i].Value.Mappings.Runtime), properties);
 
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Merged server mappings of {IndexCount} indices for {Target}: {Indices}",

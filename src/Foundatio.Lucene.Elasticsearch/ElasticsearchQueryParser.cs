@@ -496,24 +496,17 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
             var unmappedFields = resolvedFields.Where(f => resolver?.GetMapping(f) is not { Found: true } && context.GetRuntimeField(f) is null).ToList();
             EnsureLookupsAllowed(unmappedFields.Count, "runtime field", context);
 
-            foreach (string field in unmappedFields)
+            var lookups = await LookUpAllAsync(unmappedFields, field => runtimeFieldResolver(field, context, cancellationToken), cancellationToken).ConfigureAwait(false);
+            foreach (var (field, runtimeField, error) in lookups)
             {
-                if (context.GetRuntimeField(field) is not null)
-                    continue;
-
-                ElasticRuntimeField? runtimeField;
-                try
+                if (error is not null)
+                    AddResolverError(context, $"Field ({field}) could not be resolved because the runtime field resolver failed.", error, QueryErrorCode.UnresolvedField);
+                else if (runtimeField is not null)
                 {
-                    runtimeField = await runtimeFieldResolver(field, context, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-                {
-                    AddResolverError(context, $"Field ({field}) could not be resolved because the runtime field resolver failed.", ex, QueryErrorCode.UnresolvedField);
-                    continue;
-                }
-
-                if (runtimeField is not null)
                     context.AddRuntimeField(runtimeField);
+                    resolver?.MarkRuntimeField(field);
+                    resolver?.MarkRuntimeField(runtimeField.Name);
+                }
             }
         }
 
@@ -535,19 +528,33 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
             }
 
             EnsureLookupsAllowed(nestedFields.Count, "nested filter", context);
-            foreach (var nestedField in nestedFields)
+            var lookups = await LookUpAllAsync(nestedFields, nestedField => nestedFilterResolver(nestedField, context, cancellationToken), cancellationToken).ConfigureAwait(false);
+            foreach (var (nestedField, filter, error) in lookups)
             {
-                try
-                {
-                    var filter = await nestedFilterResolver(nestedField, context, cancellationToken).ConfigureAwait(false);
+                if (error is not null)
+                    AddResolverError(context, $"The filter for nested path ({nestedField.NestedPath}) could not be resolved because the nested filter resolver failed.", error);
+                else
                     context.SetNestedFilter(nestedField.NestedPath, nestedField.ResolvedField, filter);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-                {
-                    AddResolverError(context, $"The filter for nested path ({nestedField.NestedPath}) could not be resolved because the nested filter resolver failed.", ex);
-                }
             }
         }
+    }
+
+    /// <summary>
+    /// Runs the lookups of one resolver at the same time. A failed lookup doesn't stop the others.
+    /// </summary>
+    private static Task<(TKey Key, TResult? Result, Exception? Error)[]> LookUpAllAsync<TKey, TResult>(IEnumerable<TKey> keys, Func<TKey, ValueTask<TResult?>> lookUp, CancellationToken cancellationToken) where TResult : class
+    {
+        return Task.WhenAll(keys.Select(async key =>
+        {
+            try
+            {
+                return (key, await lookUp(key).ConfigureAwait(false), (Exception?)null);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                return (key, null, ex);
+            }
+        }));
     }
 
     private static void AddResolverError(ElasticsearchQueryVisitorContext context, string message, Exception exception, QueryErrorCode code = QueryErrorCode.ValidationError)
@@ -566,17 +573,13 @@ public class ElasticsearchQueryParser : QueryParserBase<ElasticsearchQueryVisito
         CollectGeoTerms(document, field: null, context, texts);
         EnsureLookupsAllowed(texts.Count, "geo location", context);
 
-        foreach (string text in texts)
+        var lookups = await LookUpAllAsync(texts, text => context.GeoLocationResolver!(text, context, cancellationToken), cancellationToken).ConfigureAwait(false);
+        foreach (var (text, location, error) in lookups)
         {
-            try
-            {
-                if (await context.GeoLocationResolver!(text, context, cancellationToken).ConfigureAwait(false) is { } location)
-                    context.SetGeoLocation(text, location);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                AddResolverError(context, $"Location ({text}) could not be resolved because the geo location resolver failed.", ex);
-            }
+            if (error is not null)
+                AddResolverError(context, $"Location ({text}) could not be resolved because the geo location resolver failed.", error);
+            else if (location is not null)
+                context.SetGeoLocation(text, location);
         }
     }
 

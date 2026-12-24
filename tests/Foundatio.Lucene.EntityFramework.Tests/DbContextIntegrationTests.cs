@@ -44,12 +44,28 @@ public class DbContextIntegrationTests
     }
 
     [Fact]
+    public async Task DbSetWhereAsync_WithRegisteredParser_ResolvesBeforeBuilding()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var db = CreateContext(Guid.NewGuid().ToString(), b => b.AddLuceneQuery(c =>
+            c.IncludeResolver = (name, _, _) => ValueTask.FromResult<string?>(name == "adults" ? "age:>=35" : null)), seed: true);
+
+        var query = await db.Employees.WhereAsync("@include:adults", cancellationToken: token);
+        var blank = await db.Employees.WhereAsync(" ", cancellationToken: token);
+
+        Assert.Equal(["Bob Wilson", "Jane Smith"], query.Names());
+        Assert.Equal(4, blank.Names().Count());
+    }
+
+    [Fact]
     public void DbSetWhere_WithoutRegisteredParser_ThrowsInvalidOperationException()
     {
         using var db = CreateContext(Guid.NewGuid().ToString(), _ => { }, seed: true);
 
         Assert.Null(db.GetQueryParser());
         var ex = Assert.Throws<InvalidOperationException>(() => db.Employees.Where("age:30"));
+        Assert.Contains("AddLuceneQuery", ex.Message);
+        ex = Assert.Throws<InvalidOperationException>(() => { _ = db.Employees.WhereAsync("age:30", cancellationToken: TestContext.Current.CancellationToken); });
         Assert.Contains("AddLuceneQuery", ex.Message);
     }
 

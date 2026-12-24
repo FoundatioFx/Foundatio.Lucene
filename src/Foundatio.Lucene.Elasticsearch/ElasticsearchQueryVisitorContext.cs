@@ -10,7 +10,8 @@ namespace Foundatio.Lucene.Elasticsearch;
 /// </summary>
 public class ElasticsearchQueryVisitorContext : QueryVisitorContext
 {
-    private List<ElasticRuntimeField>? _runtimeFields;
+    private readonly Lock _runtimeFieldsLock = new();
+    private IReadOnlyList<ElasticRuntimeField> _runtimeFields = [];
     private Dictionary<string, string>? _geoLocations;
     private Dictionary<(string Path, string Field), Query?>? _nestedFilters;
 
@@ -62,29 +63,31 @@ public class ElasticsearchQueryVisitorContext : QueryVisitorContext
     /// <summary>
     /// Runtime fields the expression uses. Add them to the search request's <c>runtime_mappings</c>.
     /// </summary>
-    public IReadOnlyList<ElasticRuntimeField> RuntimeFields => _runtimeFields ?? (IReadOnlyList<ElasticRuntimeField>)[];
+    public IReadOnlyList<ElasticRuntimeField> RuntimeFields => _runtimeFields;
 
     /// <summary>
-    /// Adds a runtime field definition.
+    /// Adds a runtime field definition. Resolvers, which can run at the same time, may call this.
     /// </summary>
     public void AddRuntimeField(ElasticRuntimeField field)
     {
         ArgumentNullException.ThrowIfNull(field);
-        _runtimeFields ??= [];
-        if (!_runtimeFields.Exists(f => string.Equals(f.Name, field.Name, StringComparison.OrdinalIgnoreCase)))
-            _runtimeFields.Add(field);
+        lock (_runtimeFieldsLock)
+        {
+            if (!_runtimeFields.Any(f => string.Equals(f.Name, field.Name, StringComparison.OrdinalIgnoreCase)))
+                _runtimeFields = [.. _runtimeFields, field];
+        }
 
         RuntimeFieldSink?.AddRuntimeField(field);
     }
 
     /// <summary>
-    /// Another context that also receives every runtime field added to this one, used when several expressions are
-    /// built for the same search request.
+    /// Another context that also receives every runtime field added to this one and supplies the ones it already has,
+    /// used when several expressions are built for the same search request.
     /// </summary>
     internal ElasticsearchQueryVisitorContext? RuntimeFieldSink { get; set; }
 
     internal ElasticRuntimeField? GetRuntimeField(string field) =>
-        _runtimeFields?.Find(f => string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase));
+        _runtimeFields.FirstOrDefault(f => string.Equals(f.Name, field, StringComparison.OrdinalIgnoreCase)) ?? RuntimeFieldSink?.GetRuntimeField(field);
 
     /// <summary>
     /// Gets the type of a field from its mapping, or else from its runtime field definition.

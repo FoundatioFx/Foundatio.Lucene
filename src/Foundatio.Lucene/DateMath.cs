@@ -28,6 +28,10 @@ public static class DateMath
         @"^(?:(?<now>now)|(?<y>[0-9]{4})(?:-?(?<mo>[0-9]{2})(?:-?(?<d>[0-9]{2}))?)?(?:[T ](?<h>[0-9]{1,2})(?::?(?<mi>[0-9]{2})(?::?(?<s>[0-9]{2})(?:[.,](?<f>[0-9]{1,9}))?)?)?)?(?<off>Z|[+-][0-9]{2}(?::?[0-9]{2})?)?)(?:\|\|)?(?<ops>(?:[+-][0-9]{0,9}[yMwdhHms]|/[yMwdhHms])*)$",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, TimeSpan.FromMilliseconds(100));
 
+    private static readonly Regex OffsetRegex = new(
+        @"^(?<sign>[+-])(?<h>[0-9]{2})(:?(?<m>[0-9]{2}))?$|^(?<sign>[+-]?)(?<amount>[0-9]{1,4})(?<unit>[smhd])$",
+        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, TimeSpan.FromMilliseconds(100));
+
     private static readonly Regex OperationRegex = new(@"([+\-/])([0-9]{0,9})([yMwdhHms])", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private enum Precision
@@ -314,6 +318,50 @@ public static class DateMath
     {
         return expression.EndsWith('Z') || expression.EndsWith("GMT", StringComparison.OrdinalIgnoreCase)
             || Regex.IsMatch(expression, @"[0-9]:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?\s*(?:[AP]M)?\s*[+-][0-9]{2}:?[0-9]{2}$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+    }
+
+    /// <summary>
+    /// Tries to read a UTC offset of at most 18 hours, written as <c>Z</c>, <c>+05:30</c>, <c>+0530</c>, <c>-05</c>, or as a
+    /// time unit (<c>-5h</c>, <c>330m</c>). Time zone names such as <c>America/Chicago</c> are not offsets.
+    /// </summary>
+    public static bool TryParseUtcOffset(string? text, out TimeSpan offset)
+    {
+        offset = TimeSpan.Zero;
+        if (text is null)
+            return false;
+        if (text == "Z")
+            return true;
+
+        var match = OffsetRegex.Match(text);
+        if (!match.Success)
+            return false;
+
+        TimeSpan value;
+        if (match.Groups["unit"].Success)
+        {
+            int amount = ParseInt(match.Groups["amount"].Value);
+            value = match.Groups["unit"].Value switch
+            {
+                "s" => TimeSpan.FromSeconds(amount),
+                "m" => TimeSpan.FromMinutes(amount),
+                "h" => TimeSpan.FromHours(amount),
+                _ => TimeSpan.FromDays(amount)
+            };
+        }
+        else
+        {
+            int minutes = match.Groups["m"].Success ? ParseInt(match.Groups["m"].Value) : 0;
+            if (minutes > 59)
+                return false;
+
+            value = new TimeSpan(ParseInt(match.Groups["h"].Value), minutes, 0);
+        }
+
+        if (value > TimeSpan.FromHours(18))
+            return false;
+
+        offset = match.Groups["sign"].Value == "-" ? -value : value;
+        return true;
     }
 
     /// <summary>

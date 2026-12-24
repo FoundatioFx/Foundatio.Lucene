@@ -429,6 +429,83 @@ public class FieldResolutionTests
         Assert.Equal("runtime lookup failed", error.Exception?.Message);
     }
 
+    [Theory]
+    [InlineData("runtime")]
+    [InlineData("nested")]
+    [InlineData("geo")]
+    public async Task BuildQueryAsync_WithSeveralLookups_RunsThemAtTheSameTime(string kind)
+    {
+        // Arrange - every lookup waits until the second one has started.
+        int started = 0;
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task WaitForOther()
+        {
+            if (Interlocked.Increment(ref started) == 2)
+                bothStarted.SetResult();
+            return bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        }
+
+        var parser = TestMapping.CreateScoringParser(c =>
+        {
+            if (kind == "runtime")
+                c.RuntimeFieldResolver = async (field, _, _) => { await WaitForOther(); return new ElasticRuntimeField(field); };
+            else if (kind == "nested")
+                c.NestedFilterResolver = async (_, _, _) => { await WaitForOther(); return null; };
+            else
+                c.GeoLocationResolver = async (_, _, _) => { await WaitForOther(); return "1,2"; };
+        });
+        string query = kind switch { "runtime" => "one:1 two:2", "nested" => "children.name:x children.num:1", _ => "geo:here~1km geo:there~1km" };
+        var context = parser.CreateContext();
+
+        // Act
+        await parser.BuildQueryAsync(query, context, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(2, started);
+        if (kind == "runtime")
+            Assert.Equal(["one", "two"], context.RuntimeFields.Select(f => f.Name));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BuildQueryAsync_WithRuntimeField_ReloadsTheMappingAtMostOncePerMinute(bool hasSynchronousLoader)
+    {
+        // Arrange
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        int loads = 0;
+        TypeMapping Load() { Interlocked.Increment(ref loads); return TestMapping.Create(); }
+        using var resolver = hasSynchronousLoader
+            ? ElasticMappingResolver.Create(Load, timeProvider: time)
+            : ElasticMappingResolver.CreateWithAsyncLoader(_ => Task.FromResult<TypeMapping?>(Load()), timeProvider: time);
+        var parser = new ElasticsearchQueryParser(c =>
+        {
+            c.MappingResolver = resolver;
+            c.RuntimeFieldResolver = (field, _, _) => ValueTask.FromResult(field == "Computed" ? new ElasticRuntimeField("computed") : null);
+        });
+        async Task BuildFor(string query, int seconds)
+        {
+            for (int i = 0; i < seconds; i++)
+            {
+                await parser.BuildQueryAsync(query, cancellationToken: TestContext.Current.CancellationToken);
+                time.Advance(TimeSpan.FromSeconds(1));
+            }
+        }
+
+        // Act
+        await BuildFor("Computed:x", 59);
+        int loadsInFirstMinute = loads;
+        await BuildFor("Computed:x", 60);
+        int loadsInSecondMinute = loads - loadsInFirstMinute;
+        loads = 0;
+        await BuildFor("Computed:x missing:y", 30);
+
+        // Assert
+        Assert.Equal(1, loadsInFirstMinute);
+        Assert.Equal(1, loadsInSecondMinute);
+        Assert.InRange(loads, 5, 6);
+    }
+
     [Fact]
     public async Task BuildQueryAsync_WithRuntimeFieldResolver_DoesNotResolveMappedFields()
     {

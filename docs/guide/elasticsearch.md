@@ -170,6 +170,8 @@ var query = await parser.BuildQueryAsync("day_of_week:MONDAY", context);
 // context.RuntimeFields contains day_of_week
 ```
 
+Runtime fields defined in the index mapping itself need no resolver; they are used like any mapped field.
+
 Set `EnableRuntimeFieldResolver = false` in the request's `ElasticsearchQueryOptions` to skip the resolver for that request.
 
 ## Aggregations and sorts

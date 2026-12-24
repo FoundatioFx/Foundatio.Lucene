@@ -65,13 +65,15 @@ Dates that leave out components are rounded the same way, so `created:[2024-01 T
 var parser = new ElasticsearchQueryParser(c => c.DefaultTimeZone = "America/Chicago");
 ```
 
-or per range with `^`: `created:[now/d TO *]^"America/Chicago"`. Days, weeks, months, and years are calendar arithmetic in the time zone (so `now+1d` keeps the local time across a daylight-saving change), while hours, minutes, and seconds are exact durations. Dates without an offset use the offset in effect on that date.
+or per range with `^`: `created:[now/d TO *]^"America/Chicago"`. A UTC offset works too: `^"-05:00"` or `^-5h`. Days, weeks, months, and years are calendar arithmetic in the time zone (so `now+1d` keeps the local time across a daylight-saving change), while hours, minutes, and seconds are exact durations. Dates without an offset use the offset in effect on that date.
 
 ## Where date math is evaluated
 
 - **Elasticsearch** evaluates date math itself. The provider passes expressions through unchanged and sets `time_zone` on date ranges.
 - **Entity Framework** evaluates date math in .NET using the configured `TimeProvider` and time zone, with the rounding rules above.
 - Anywhere else, use `DateMath` or `DateMathEvaluatorVisitor`.
+
+Write dates as ISO 8601. `DateMath`, and so Entity Framework, also reads other formats, using the invariant culture: slash dates are month first, so `01/02/2024` is January 2. Elasticsearch reads dates with the format in the field's mapping.
 
 ## Evaluating date math yourself
 
@@ -92,6 +94,8 @@ if (DateMath.TryParse("2024-01-01||+1M", DateTimeOffset.UtcNow, isUpperLimit: fa
 var visitor = new DateMathEvaluatorVisitor(timeProvider, chicago, isDateField: field => field is "created" or "updated");
 var document = (QueryDocument)visitor.Accept(LuceneQuery.Parse("created:[now-1d/d TO now]").Document, new QueryVisitorContext());
 ```
+
+`DateMath.TryParseUtcOffset` reads a UTC offset (`Z`, `+05:30`, `-0500`, `-5h`).
 
 ## Testing
 
