@@ -50,6 +50,14 @@ public class EntityFrameworkQueryParserConfiguration : QueryParserConfiguration
     public ISet<string> FullTextFields { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Whether a term or phrase on a named full-text field (<c>name:john</c>) must equal the whole value, like on other
+    /// string fields, instead of matching words with <c>EF.Functions.Contains</c>. Use it for fields such as names and
+    /// account numbers, where an exact match should use an ordinary index and see rows the full-text index hasn't
+    /// caught up with. Prefix searches and terms without a field still use the full-text index. Defaults to false.
+    /// </summary>
+    public bool MatchFullTextFieldsExactly { get; set; }
+
+    /// <summary>
     /// The maximum number of navigations a field path may traverse. Defaults to 10.
     /// </summary>
     public int MaxFieldDepth { get; set; } = 10;

@@ -208,6 +208,12 @@ An entry is either a declaring type and property (`Employee.Name`), which applie
 
 The search condition is always a single quoted phrase. Double quotes and `*` in the user's text become word separators, so the text can't close the phrase or add operators like `OR` or `NEAR`. Full-text search requires the `Microsoft.EntityFrameworkCore.SqlServer` provider and a full-text index on the column.
 
+`CONTAINS` matches words, so `name:john` also finds "John Doe", and it only sees rows that SQL Server has added to the full-text index, which happens shortly after they're saved. For fields that are searched for an exact value, such as account numbers, set `MatchFullTextFieldsExactly`: a term or phrase on a named field then uses `=` and an ordinary index, while prefixes (`name:jo*`) and terms without a field still use full-text search.
+
+```csharp
+c.MatchFullTextFieldsExactly = true;
+```
+
 ## Regular expressions
 
 Regular expression queries (`name:/jo.*/`) are rejected by default: most databases can't translate them, and evaluating them in .NET risks catastrophic backtracking. If your database supports them, supply the translation:
@@ -352,6 +358,6 @@ Every value is supplied through a parameter (`DECLARE @Value ...` in `ToQueryStr
 - Unknown fields and values that don't fit the field type are errors instead of passing through or producing empty output.
 - Lucene boolean semantics and operator precedence (see [Migrating from Foundatio.Parsers](./migrating-from-parsers#behavior-changes)): `a OR -b` means a and not b.
 - Field groups (`name:(a OR b)`), open-ended ranges (`[* TO 5]`), rounding (`now/d`), and date rounding (`>2024-01-01` starts on January 2) work.
-- Terms on full-text fields use `CONTAINS` whether or not they have a field; `Contains` searches on full-text fields use the prefix term `"john*"` (a leading `*` never matched anything more); advanced wildcards on full-text fields fall back to `LIKE` instead of being rejected.
+- Terms on full-text fields use `CONTAINS` whether or not they have a field (set `MatchFullTextFieldsExactly` to keep `=` for terms with a field); `Contains` searches on full-text fields use the prefix term `"john*"` (a leading `*` never matched anything more); advanced wildcards on full-text fields fall back to `LIKE` instead of being rejected.
 - Sorting is supported.
 - Paths may revisit an entity type (`manager.manager.name`), bounded by `MaxFieldDepth`.

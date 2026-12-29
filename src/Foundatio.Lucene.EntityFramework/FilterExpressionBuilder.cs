@@ -395,6 +395,9 @@ internal sealed class FilterExpressionBuilder
 
     private Expression? BuildEquals(Expression member, Type type, EntityFieldInfo field, string text, QueryNode node, SearchOperator? searchOperator, bool lenient)
     {
+        if (searchOperator is null && type == typeof(string) && field.IsFullTextSearch && Context.Configuration.MatchFullTextFieldsExactly)
+            return Expression.Equal(member, QueryParameter.Create(text, typeof(string)));
+
         if (searchOperator is not { } op || Context.Configuration.SearchTokenizer is not { } tokenizer)
             return BuildEqualsValue(member, type, field, text, node, searchOperator ?? SearchOperator.Equals, lenient);
 

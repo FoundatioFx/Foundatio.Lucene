@@ -147,6 +147,7 @@ changes from Foundatio.Parsers.
 - Negated comparisons keep rows where the column is `NULL` (`-rating:>3` includes rows without a rating) on every
   supported EF Core version.
 - Full-text search conditions are always a single quoted phrase, so user text can't add full-text operators.
+  `MatchFullTextFieldsExactly` compares terms on a named full-text field with `=` instead.
 - `_exists_` on collections requires an element; primitive collections, owned types, complex properties, skip
   navigations, and shadow properties are supported.
 - Regular expressions are rejected unless `UseRegex` supplies a translation; fuzzy, proximity, and boosts are errors.

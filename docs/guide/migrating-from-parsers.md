@@ -164,7 +164,7 @@ Behavior differences, in addition to the ones above:
 
 - Unknown fields and values that don't fit the field type (`salary:abc`) are validation errors instead of passing through or producing empty output.
 - Field groups (`name:(a OR b)`), open-ended ranges (`salary:[* TO 5]`), and date rounding (`now/d`) work, and dates round like Elasticsearch: `created:>2024-01-01` starts on January 2.
-- Terms on full-text fields use `CONTAINS` whether or not they have a field. `Contains` default-field searches on full-text fields use the prefix term `"john*"` instead of `"*john*"`, and advanced wildcards on full-text fields fall back to `LIKE` instead of being rejected.
+- Terms on full-text fields use `CONTAINS` whether or not they have a field. Set `c.MatchFullTextFieldsExactly = true` to keep comparing terms that have a field with `=`. `Contains` default-field searches on full-text fields use the prefix term `"john*"` instead of `"*john*"`, and advanced wildcards on full-text fields fall back to `LIKE` instead of being rejected.
 - Field paths may revisit an entity type (`manager.manager.name`), bounded by `MaxFieldDepth`, and field metadata is cached per parser rather than globally.
 
 See [Entity Framework](./entity-framework) for details.

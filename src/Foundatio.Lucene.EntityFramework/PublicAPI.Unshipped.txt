@@ -131,6 +131,8 @@ Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.Default
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.DefaultSearchOperator.set -> void
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.EntityFrameworkQueryParserConfiguration() -> void
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.FullTextFields.get -> System.Collections.Generic.ISet<string!>!
+Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.MatchFullTextFieldsExactly.get -> bool
+Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.MatchFullTextFieldsExactly.set -> void
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.MaxFieldDepth.get -> int
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.MaxFieldDepth.set -> void
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.Model.get -> Microsoft.EntityFrameworkCore.Metadata.IModel?
