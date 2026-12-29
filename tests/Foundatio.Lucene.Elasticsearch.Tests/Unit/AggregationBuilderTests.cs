@@ -782,6 +782,7 @@ public class AggregationBuilderTests
             Assert.Equal(targetPath, target[$"nested_{targetPath}"]!["nested"]!["path"]!.GetValue<string>());
             target = target[$"nested_{targetPath}"]!["aggregations"]!;
         }
+
         string metricType = metricName.StartsWith("max_", StringComparison.Ordinal) ? "max" : "cardinality";
         Assert.Equal(metricField, target[metricName]![metricType]!["field"]!.GetValue<string>());
     }

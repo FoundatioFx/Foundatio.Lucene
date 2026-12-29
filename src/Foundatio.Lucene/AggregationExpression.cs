@@ -230,6 +230,7 @@ public static class AggregationExpressionParser
                     else
                         CollectAggregations(clause.Query, clauseOrder, aggregations, parent, result);
                 }
+
                 break;
             case NotNode not:
                 SortExpression.AddOrderingError(not.Query, "aggregation", result);

@@ -62,6 +62,7 @@ public abstract class QueryVisitor<TContext> : IQueryVisitor<TContext>
             if (clause.Query is not null)
                 clause.Query = Accept(clause.Query, context);
         }
+
         return node;
     }
 

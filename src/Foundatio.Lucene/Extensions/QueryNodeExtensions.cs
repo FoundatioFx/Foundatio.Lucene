@@ -143,6 +143,7 @@ public static class QueryNodeExtensions
                         if (boolean.Clauses[i].Query is { } clauseQuery)
                             stack.Push(clauseQuery);
                     }
+
                     break;
             }
         }

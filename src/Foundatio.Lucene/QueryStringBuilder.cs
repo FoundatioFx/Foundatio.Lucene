@@ -87,6 +87,7 @@ public sealed class QueryStringBuilder
                 {
                     Append(field.Query);
                 }
+
                 _fieldDepth--;
                 break;
             case TermNode term:
