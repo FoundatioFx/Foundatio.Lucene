@@ -141,7 +141,7 @@ public class DocumentationSampleTests : IDisposable
         bool missing = context.Node is MissingNode;
         var row = Expression.Parameter(typeof(DataValue), "dv");
         var member = Expression.Property(row, column);
-        var predicate = missing ? Expression.NotEqual(member, Expression.Constant(null, member.Type)) : context.BuildDefault(member);
+        var predicate = missing ? context.BuildDefault(member, new ExistsNode()) : context.BuildDefault(member);
         var body = Expression.AndAlso(
             Expression.Equal(Expression.Property(row, nameof(DataValue.DataDefinitionId)), context.Parameterize(definitionId)),
             predicate);
@@ -216,6 +216,46 @@ public class DocumentationSampleTests : IDisposable
 
         Assert.Equal(["John Doe"], query.Names());
         Assert.Equal(["Alice Brown", "John Doe"], db.Employees.Where(filter).Names());
+    }
+
+    [Fact]
+    public async Task CustomIncludeName_ExpandsNestedIncludes()
+    {
+        var savedQueries = new Dictionary<string, string>
+        {
+            ["engineers"] = "department.name:Engineering",
+            ["current-engineers"] = "@segment:engineers -status:Terminated"
+        };
+        var parser = new EntityFrameworkQueryParser(c =>
+        {
+            c.AddQueryVisitor(new SegmentIncludeVisitor(), priority: -1);
+            c.IncludeResolver = (name, context, token) => ValueTask.FromResult(RenameSegments(savedQueries.GetValueOrDefault(name)));
+        });
+
+        var query = await _db.Employees.WhereAsync("NOT @segment:current-engineers", parser, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["Alice Brown", "Bob Wilson", "Jane Smith"], query.Names());
+    }
+
+    private static string? RenameSegments(string? query)
+    {
+        if (query is null)
+            return null;
+
+        var document = LuceneQuery.Parse(query).Document;
+        new SegmentIncludeVisitor().Accept(document, new QueryVisitorContext());
+        return QueryStringBuilder.ToQueryString(document);
+    }
+
+    private sealed class SegmentIncludeVisitor : QueryVisitor
+    {
+        protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
+        {
+            if (node.Field == "@segment")
+                node.Field = "@include";
+
+            return base.Visit(node, context);
+        }
     }
 
     [Fact]

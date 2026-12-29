@@ -133,7 +133,7 @@ c.SetDefaultFields(["Name", "Title", "Company.Name"], SearchOperator.StartsWith)
 
 The operator applies to plain terms and phrases on string default fields; explicit wildcards (`jo*`, `j?hn`) keep their meaning. Default fields whose type can't hold the value are skipped, so `30` with default fields `Name` and `Age` searches both while `john` searches only `Name`; a value that fits none of them is an error. An empty phrase (`""`) matches nothing. Default fields may use aliases. A query with fieldless terms and no default fields is an error.
 
-A `SearchTokenizer` can rewrite the term for each default field, for example to normalize phone numbers. The field matches any token, and blank tokens never match:
+A `SearchTokenizer` can rewrite the term for each default field, for example to normalize phone numbers. It runs for default fields of every type. The field matches any token, blank tokens never match (so an empty list skips the field), and tokens that don't fit a non-string field are ignored:
 
 ```csharp
 c.UseSearchTokenizer(term =>
@@ -234,7 +234,7 @@ static Expression? DataValueBuilder(CustomFieldContext context)
     bool missing = context.Node is Foundatio.Lucene.Ast.MissingNode;
     var row = Expression.Parameter(typeof(DataValue), "dv");
     var member = Expression.Property(row, column);
-    var predicate = missing ? Expression.NotEqual(member, Expression.Constant(null, member.Type)) : context.BuildDefault(member);
+    var predicate = missing ? context.BuildDefault(member, new Foundatio.Lucene.Ast.ExistsNode()) : context.BuildDefault(member);
     var body = Expression.AndAlso(
         Expression.Equal(Expression.Property(row, nameof(DataValue.DataDefinitionId)), context.Parameterize(definitionId)),
         predicate);
@@ -258,7 +258,7 @@ var tenantOptions = new EntityFrameworkQueryOptions
 var contacts = await db.Contacts.Where("age:>=30 AND city:New*", parser, tenantOptions).ToListAsync();
 ```
 
-`BuildDefault(member)` applies the query node to any member — terms, phrases, wildcards, ranges, dates, and `_exists_` — using the member's type to convert values, so a custom field supports the whole syntax. `Parameterize` supplies values as SQL parameters. The builder receives the node (`context.Node`) and the object that declares the field (`context.Instance`); negation and boolean logic are applied around what it returns. A custom field with the same name as a model field replaces it. For a term without a field, `BuildDefault` matches nothing when the value doesn't fit the member, so a word can be searched in default fields that include a numeric custom field.
+`BuildDefault(member)` applies the query node to any member — terms, phrases, wildcards, ranges, dates, and `_exists_` — using the member's type to convert values, so a custom field supports the whole syntax. `BuildDefault(member, node)` does the same for another node, for example one that a visitor collected so that several clauses apply to the same related row. `Parameterize` supplies values as SQL parameters. The builder receives the node (`context.Node`) and the object that declares the field (`context.Instance`); negation and boolean logic are applied around what it returns. A custom field with the same name as a model field replaces it. For a term without a field, `BuildDefault` matches nothing when the value doesn't fit the member, so a word can be searched in default fields that include a numeric custom field.
 
 A visitor can also replace the predicate for any node, which is handy for special syntax:
 

@@ -153,7 +153,8 @@ changes from Foundatio.Parsers.
 - Field metadata is discovered lazily and cached per parser (not in a static cache shared by all parsers).
 - `AddLuceneQuery` no longer creates an EF Core internal service provider per parser.
 - Custom (dynamic/EAV) fields via `AdditionalFields` and `CustomFieldExpressionBuilder` with `BuildDefault`, and
-  per-node overrides with `node.SetFilterExpression`. As default fields, custom fields a value doesn't fit are
+  per-node overrides with `node.SetFilterExpression`. `BuildDefault(member, node)` applies another node, so several
+  clauses can match the same related row. As default fields, custom fields a value doesn't fit are
   skipped like model fields.
 
 ### Performance

@@ -66,7 +66,7 @@ public class CustomFieldTests : IDisposable
         bool missing = context.Node is MissingNode;
         var row = Expression.Parameter(typeof(DataValue), "dv");
         var member = Expression.Property(row, column);
-        var predicate = missing ? Expression.NotEqual(member, Expression.Constant(null, member.Type)) : context.BuildDefault(member);
+        var predicate = missing ? context.BuildDefault(member, new ExistsNode()) : context.BuildDefault(member);
         var body = Expression.AndAlso(
             Expression.Equal(Expression.Property(row, nameof(DataValue.DataDefinitionId)), context.Parameterize(definitionId)),
             predicate);
@@ -213,5 +213,38 @@ public class CustomFieldTests : IDisposable
         }));
 
         Assert.Equal(["Jane", "John"], Names(query, parser).Order());
+    }
+
+    [Fact]
+    public void BuildDefault_WithOtherNodes_AppliesThemToTheSameRow()
+    {
+        var other = LuceneQuery.Parse("definition:[1 TO 2]").Document.Query;
+        var range = Assert.IsType<RangeNode>(Assert.IsType<FieldQueryNode>(other).Query);
+        var parser = new EntityFrameworkQueryParser(c => c.UseCustomFieldExpressionBuilder(context =>
+        {
+            if (context.Field.Name != "city")
+                return null;
+
+            var row = Expression.Parameter(typeof(DataValue), "dv");
+            var body = Expression.AndAlso(
+                context.BuildDefault(Expression.Property(row, nameof(DataValue.StringValue))),
+                context.BuildDefault(Expression.Property(row, nameof(DataValue.DataDefinitionId)), range));
+            return context.Any(Expression.Property(context.Instance, nameof(Contact.DataValues)), Expression.Lambda(body, row));
+        }));
+
+        Assert.Equal(["Jane"], Names("city:Boston", parser));
+
+        range.Min = "3";
+        range.Max = "5";
+        Assert.Empty(Names("city:Boston", parser));
+    }
+
+    [Fact]
+    public void BuildDefault_WithInvalidOtherNode_ThrowsValidationError()
+    {
+        var parser = new EntityFrameworkQueryParser(c => c.UseCustomFieldExpressionBuilder(context =>
+            context.BuildDefault(Expression.Property(context.Instance, nameof(Contact.Id)), new TermNode { Term = "abc" })));
+
+        Assert.Throws<QueryValidationException>(() => Names("name:Jane", parser));
     }
 }

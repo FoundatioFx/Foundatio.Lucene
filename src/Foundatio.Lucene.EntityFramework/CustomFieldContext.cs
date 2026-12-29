@@ -90,10 +90,24 @@ public sealed class CustomFieldContext
     /// field is searched as a default field and the value doesn't fit the member's type, the predicate matches nothing,
     /// so the term still matches the other default fields.
     /// </summary>
-    public Expression BuildDefault(Expression member)
+    public Expression BuildDefault(Expression member) => BuildDefault(member, Node);
+
+    /// <summary>
+    /// Builds the predicate the parser would build for <paramref name="node"/> if <paramref name="member"/> were the
+    /// field. Use it to apply several clauses to the same related row (<c>x.Any(r =&gt; r.Date &lt; a &amp;&amp; r.Type == b)</c>),
+    /// with nodes a visitor collected, or to build a different comparison, such as an <see cref="ExistsNode"/> for a
+    /// <see cref="MissingNode"/>.
+    /// </summary>
+    /// <param name="member">The member to compare.</param>
+    /// <param name="node">A <see cref="TermNode"/>, <see cref="PhraseNode"/>, <see cref="RangeNode"/>,
+    /// <see cref="RegexNode"/>, <see cref="ExistsNode"/>, or <see cref="MissingNode"/>.</param>
+    public Expression BuildDefault(Expression member, QueryNode node)
     {
         ArgumentNullException.ThrowIfNull(member);
-        var predicate = _builder.BuildDefaultForMember(member, Field, Node, _searchOperator, _lenient);
+        ArgumentNullException.ThrowIfNull(node);
+        var predicate = ReferenceEquals(node, Node) || _builder.ValidateModifiers(node)
+            ? _builder.BuildDefaultForMember(member, Field, node, _searchOperator, _lenient)
+            : null;
         if (predicate is null)
             _hasUnfitValue = true;
         else
