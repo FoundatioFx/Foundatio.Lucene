@@ -22,6 +22,7 @@ public class FieldMapBuilder
         {
             builder._fieldMap[kvp.Key] = kvp.Value;
         }
+
         builder._fieldMap.ResolutionMode = fieldMap.ResolutionMode;
         builder._fieldMap.ReportUnmappedFields = fieldMap.ReportUnmappedFields;
         builder._fieldMap.ResultPrefix = fieldMap.ResultPrefix;
@@ -50,6 +51,7 @@ public class FieldMapBuilder
         {
             _fieldMap[alias] = target;
         }
+
         return this;
     }
 
@@ -62,6 +64,7 @@ public class FieldMapBuilder
         {
             _fieldMap[kvp.Key] = kvp.Value;
         }
+
         return this;
     }
 
@@ -161,6 +164,7 @@ public class FieldMapBuilder
         {
             result[kvp.Key] = kvp.Value;
         }
+
         return result;
     }
 }

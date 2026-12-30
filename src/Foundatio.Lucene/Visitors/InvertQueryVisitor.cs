@@ -131,6 +131,7 @@ public class InvertQueryVisitor : IQueryVisitor
                     else
                         conjuncts.Add(clause);
                 }
+
                 return true;
             default:
                 return false;

@@ -136,6 +136,7 @@ public static class SortExpression
                             break;
                     }
                 }
+
                 break;
             case NotNode not:
                 AddOrderingError(not.Query, "sort", result);

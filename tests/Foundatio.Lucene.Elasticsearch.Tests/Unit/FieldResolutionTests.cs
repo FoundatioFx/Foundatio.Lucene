@@ -475,6 +475,7 @@ public class FieldResolutionTests
         var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
         int loads = 0;
         TypeMapping Load() { Interlocked.Increment(ref loads); return TestMapping.Create(); }
+
         using var resolver = hasSynchronousLoader
             ? ElasticMappingResolver.Create(Load, timeProvider: time)
             : ElasticMappingResolver.CreateWithAsyncLoader(_ => Task.FromResult<TypeMapping?>(Load()), timeProvider: time);

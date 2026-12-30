@@ -46,6 +46,7 @@ public static class QueryDebugExtensions
                     });
                     Append(builder, clause.Query);
                 }
+
                 builder.Append(')');
                 break;
             case NotNode not:

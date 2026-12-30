@@ -117,6 +117,7 @@ public class SortBuilderTests
                 nested = $$$$"""{'path':'places','nested':{{{{nested}}}}}""";
             expected.Add($$$$"""{'_geo_distance':{'distance_type':'arc','ignore_unmapped':true,'order':'{{{{order}}}}','{{{{nestedPath}}}}.{{{{field}}}}':'u4pruydqqvj','nested':{{{{nested}}}}}}""");
         }
+
         ElasticAssert.Json("[" + string.Join(',', expected) + "]", result);
     }
 
