@@ -3,6 +3,7 @@ const Foundatio.Lucene.EntityFramework.EntityFrameworkQueryNodeExtensions.Filter
 Foundatio.Lucene.EntityFramework.CustomFieldContext
 Foundatio.Lucene.EntityFramework.CustomFieldContext.Any(System.Linq.Expressions.Expression! collection, System.Linq.Expressions.LambdaExpression! predicate) -> System.Linq.Expressions.Expression!
 Foundatio.Lucene.EntityFramework.CustomFieldContext.BuildDefault(System.Linq.Expressions.Expression! member) -> System.Linq.Expressions.Expression!
+Foundatio.Lucene.EntityFramework.CustomFieldContext.BuildDefault(System.Linq.Expressions.Expression! member, Foundatio.Lucene.Ast.QueryNode! node) -> System.Linq.Expressions.Expression!
 Foundatio.Lucene.EntityFramework.CustomFieldContext.Context.get -> Foundatio.Lucene.EntityFramework.EntityFrameworkQueryVisitorContext!
 Foundatio.Lucene.EntityFramework.CustomFieldContext.Field.get -> Foundatio.Lucene.EntityFramework.EntityFieldInfo!
 Foundatio.Lucene.EntityFramework.CustomFieldContext.Instance.get -> System.Linq.Expressions.Expression!
@@ -130,6 +131,8 @@ Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.Default
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.DefaultSearchOperator.set -> void
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.EntityFrameworkQueryParserConfiguration() -> void
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.FullTextFields.get -> System.Collections.Generic.ISet<string!>!
+Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.MatchFullTextFieldsExactly.get -> bool
+Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.MatchFullTextFieldsExactly.set -> void
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.MaxFieldDepth.get -> int
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.MaxFieldDepth.set -> void
 Foundatio.Lucene.EntityFramework.EntityFrameworkQueryParserConfiguration.Model.get -> Microsoft.EntityFrameworkCore.Metadata.IModel?

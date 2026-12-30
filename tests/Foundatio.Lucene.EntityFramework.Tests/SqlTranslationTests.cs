@@ -201,6 +201,24 @@ public partial class SqlTranslationTests : IDisposable
         Assert.DoesNotContain("CONTAINS(", sql);
     }
 
+    [Theory]
+    [InlineData("name:john", "[e].[Name] = @Value")]
+    [InlineData("name:\"john smith\"", "[e].[Name] = @Value")]
+    [InlineData("-name:(john)", "[e].[Name] <> @Value")]
+    [InlineData("company.name:Acme", "[c].[Name] = @Value")]
+    [InlineData("name:jo*", "CONTAINS([e].[Name], @Value)")]
+    [InlineData("john", "CONTAINS([e].[Name], @Value)")]
+    public void BuildFilter_WithMatchFullTextFieldsExactly_ComparesNamedFieldsByValue(string query, string expected)
+    {
+        var parser = new EntityFrameworkQueryParser(c =>
+        {
+            c.AddFullTextFields("Employee.Name", "Company.Name").SetDefaultFields("Name");
+            c.MatchFullTextFieldsExactly = true;
+        });
+
+        Assert.Contains(expected, _db.Employees.Where(query, parser).ToSql());
+    }
+
     [Fact]
     public void BuildFilter_WithBlankFullTextPhrase_ThrowsValidationError()
     {

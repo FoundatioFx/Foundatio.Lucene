@@ -30,17 +30,19 @@ public sealed class SearchTerm
 
     /// <summary>
     /// The alternatives to search for. The field matches when it matches any token. Null searches for
-    /// <see cref="Term"/>; blank tokens never match.
+    /// <see cref="Term"/>; blank tokens never match, so an empty list skips the field. On a field that isn't a string,
+    /// tokens that don't fit its type are ignored.
     /// </summary>
     public IList<string>? Tokens { get; set; }
 
     /// <summary>
-    /// How the tokens are matched against the field.
+    /// How the tokens are matched against the field. Only used for strings; other types are compared by value.
     /// </summary>
     public SearchOperator Operator { get; set; }
 }
 
 /// <summary>
-/// Adjusts how a term is searched against a default field, for example by normalizing a phone number.
+/// Adjusts how a term is searched against a default field of any type, for example by normalizing a phone number or by
+/// skipping date fields for terms that aren't dates.
 /// </summary>
 public delegate void SearchTokenizer(SearchTerm term);

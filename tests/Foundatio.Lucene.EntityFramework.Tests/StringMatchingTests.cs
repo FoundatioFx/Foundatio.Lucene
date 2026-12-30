@@ -180,4 +180,27 @@ public class StringMatchingTests : IDisposable
         Assert.Equal(["Jane Smith"], _db.Employees.Where("Jane", parser).Names());
         Assert.Empty(_db.Employees.Where("acme", parser).Names());
     }
+
+    [Fact]
+    public void BuildFilter_WithSearchTokenizer_RunsForDefaultFieldsOfAnyType()
+    {
+        var parser = new EntityFrameworkQueryParser(c =>
+        {
+            c.SetDefaultFields("Name", "Age", "HireDate");
+            c.UseSearchTokenizer(term =>
+            {
+                term.Tokens = term.Field.Name switch
+                {
+                    "HireDate" => [],
+                    "Age" => [term.Term.TrimStart('#'), "n/a"],
+                    _ => null
+                };
+            });
+        });
+
+        Assert.Equal(["John Doe"], _db.Employees.Where("#30", parser).Names());
+        Assert.Equal(["Jane Smith"], _db.Employees.Where("Jane", parser).Names());
+        Assert.Empty(_db.Employees.Where("2020", parser).Names());
+        Assert.Equal(["Jane Smith"], _db.Employees.Where("age:35", parser).Names());
+    }
 }

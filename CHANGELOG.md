@@ -147,13 +147,15 @@ changes from Foundatio.Parsers.
 - Negated comparisons keep rows where the column is `NULL` (`-rating:>3` includes rows without a rating) on every
   supported EF Core version.
 - Full-text search conditions are always a single quoted phrase, so user text can't add full-text operators.
+  `MatchFullTextFieldsExactly` compares terms on a named full-text field with `=` instead.
 - `_exists_` on collections requires an element; primitive collections, owned types, complex properties, skip
   navigations, and shadow properties are supported.
 - Regular expressions are rejected unless `UseRegex` supplies a translation; fuzzy, proximity, and boosts are errors.
 - Field metadata is discovered lazily and cached per parser (not in a static cache shared by all parsers).
 - `AddLuceneQuery` no longer creates an EF Core internal service provider per parser.
 - Custom (dynamic/EAV) fields via `AdditionalFields` and `CustomFieldExpressionBuilder` with `BuildDefault`, and
-  per-node overrides with `node.SetFilterExpression`. As default fields, custom fields a value doesn't fit are
+  per-node overrides with `node.SetFilterExpression`. `BuildDefault(member, node)` applies another node, so several
+  clauses can match the same related row. As default fields, custom fields a value doesn't fit are
   skipped like model fields.
 
 ### Performance

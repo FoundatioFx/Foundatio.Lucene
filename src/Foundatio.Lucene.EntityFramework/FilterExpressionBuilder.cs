@@ -163,7 +163,7 @@ internal sealed class FilterExpressionBuilder
         return BuildFieldPredicate(info, node, searchOperator: null, lenient: false);
     }
 
-    private bool ValidateModifiers(QueryNode node)
+    internal bool ValidateModifiers(QueryNode node)
     {
         switch (node)
         {
@@ -395,8 +395,38 @@ internal sealed class FilterExpressionBuilder
 
     private Expression? BuildEquals(Expression member, Type type, EntityFieldInfo field, string text, QueryNode node, SearchOperator? searchOperator, bool lenient)
     {
+        if (searchOperator is null && type == typeof(string) && field.IsFullTextSearch && Context.Configuration.MatchFullTextFieldsExactly)
+            return Expression.Equal(member, QueryParameter.Create(text, typeof(string)));
+
+        if (searchOperator is not { } op || Context.Configuration.SearchTokenizer is not { } tokenizer)
+            return BuildEqualsValue(member, type, field, text, node, searchOperator ?? SearchOperator.Equals, lenient);
+
+        var term = new SearchTerm { Field = field, Term = text, Operator = op };
+        tokenizer(term);
+        if (term.Tokens is null)
+            return BuildEqualsValue(member, type, field, text, node, term.Operator, lenient);
+
+        bool isUnfit = false;
+        var predicates = new List<Expression>(term.Tokens.Count);
+        foreach (string token in term.Tokens)
+        {
+            if (string.IsNullOrWhiteSpace(token))
+                continue;
+
+            var predicate = BuildEqualsValue(member, type, field, token, node, term.Operator, lenient);
+            if (predicate is null)
+                isUnfit = true;
+            else
+                predicates.Add(predicate);
+        }
+
+        return ExpressionHelpers.AnyOf(predicates) ?? (isUnfit ? null : ExpressionHelpers.False);
+    }
+
+    private Expression? BuildEqualsValue(Expression member, Type type, EntityFieldInfo field, string text, QueryNode node, SearchOperator op, bool lenient)
+    {
         if (type == typeof(string))
-            return BuildStringMatch(member, field, text, node, searchOperator);
+            return BuildStringValue(member, field, text, op, node);
 
         if (QueryValueParser.IsDate(type))
             return BuildDateEquals(member, type, field, text, node, Context.DefaultTimeZone, lenient);
@@ -416,32 +446,6 @@ internal sealed class FilterExpressionBuilder
             return InvalidValue(lenient, node, field, text, type);
 
         return Expression.Equal(member, QueryParameter.Create(value, member.Type));
-    }
-
-    private Expression? BuildStringMatch(Expression member, EntityFieldInfo field, string text, QueryNode node, SearchOperator? searchOperator)
-    {
-        if (searchOperator is not { } op || Context.Configuration.SearchTokenizer is not { } tokenizer)
-            return BuildStringValue(member, field, text, searchOperator ?? SearchOperator.Equals, node);
-
-        var term = new SearchTerm { Field = field, Term = text, Operator = op };
-        tokenizer(term);
-        if (term.Tokens is null)
-            return BuildStringValue(member, field, text, term.Operator, node);
-
-        var predicates = new List<Expression>(term.Tokens.Count);
-        foreach (string token in term.Tokens)
-        {
-            if (string.IsNullOrWhiteSpace(token))
-                continue;
-
-            var predicate = BuildStringValue(member, field, token, term.Operator, node);
-            if (predicate is null)
-                return null;
-
-            predicates.Add(predicate);
-        }
-
-        return ExpressionHelpers.AnyOf(predicates) ?? ExpressionHelpers.False;
     }
 
     private Expression? BuildStringValue(Expression member, EntityFieldInfo field, string text, SearchOperator op, QueryNode node)

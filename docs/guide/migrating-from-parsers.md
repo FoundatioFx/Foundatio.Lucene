@@ -151,10 +151,10 @@ The syntax itself is a superset, except for boosts on `*` (`title:*^2`) and empt
 | `await parser.ToDynamicLinqAsync(query, context)` + `Where(parsingConfig, text)` | `query.Where(text, parser)`, `parser.BuildFilter<T>(text)`, or `BuildFilterAsync` for async resolvers |
 | `c.SetDefaultFields(fields, SqlSearchOperator.Contains)` | `c.SetDefaultFields(fields, SearchOperator.Contains)` |
 | `c.SetFullTextFields([...])` | `c.AddFullTextFields(...)` |
-| `c.SetSearchTokenizer(...)` | `c.UseSearchTokenizer(...)` |
+| `c.SetSearchTokenizer(...)` | `c.UseSearchTokenizer(...)`; `FieldInfo` is `Field`, and it also runs for number, date, and other non-string default fields |
 | `c.SetDateTimeParser(...)` / `SetDateOnlyParser(...)` | dates are parsed as ISO 8601 and date math with the invariant culture (slash dates are month first: `01/02/2024` is January 2); `c.SetDefaultTimeZone(...)`, `c.SetDateTimeStorageTimeZone(...)`, and `c.TimeProvider` control how they're interpreted. For other formats, rewrite values in a visitor or register the field with a custom expression builder |
 | `context.Fields` (every queryable field) | `parser.GetField<T>(name)` for a single field |
-| `c.UseIncludes(..., includeName)` | the include field is always `@include` |
+| `c.UseIncludes(..., includeName)` | the include field is always `@include`; to keep another name, see [Keeping a custom include name](#keeping-a-custom-include-name) |
 | `c.SetFieldDepth(n)` | `c.SetMaxFieldDepth(n)` |
 | `c.UseEntityTypePropertyFilter` / `NavigationFilter` / `SkipNavigationFilter` | same names |
 | custom `EntityFieldInfo`s on the context + a visitor calling `node.SetQuery("...")` | `EntityFrameworkQueryOptions.AdditionalFields` + `c.UseCustomFieldExpressionBuilder(...)`, or `node.SetFilterExpression(lambda)` from a visitor |
@@ -164,10 +164,44 @@ Behavior differences, in addition to the ones above:
 
 - Unknown fields and values that don't fit the field type (`salary:abc`) are validation errors instead of passing through or producing empty output.
 - Field groups (`name:(a OR b)`), open-ended ranges (`salary:[* TO 5]`), and date rounding (`now/d`) work, and dates round like Elasticsearch: `created:>2024-01-01` starts on January 2.
-- Terms on full-text fields use `CONTAINS` whether or not they have a field. `Contains` default-field searches on full-text fields use the prefix term `"john*"` instead of `"*john*"`, and advanced wildcards on full-text fields fall back to `LIKE` instead of being rejected.
+- Terms on full-text fields use `CONTAINS` whether or not they have a field. Set `c.MatchFullTextFieldsExactly = true` to keep comparing terms that have a field with `=`. `Contains` default-field searches on full-text fields use the prefix term `"john*"` instead of `"*john*"`, and advanced wildcards on full-text fields fall back to `LIKE` instead of being rejected.
 - Field paths may revisit an entity type (`manager.manager.name`), bounded by `MaxFieldDepth`, and field metadata is cached per parser rather than globally.
 
 See [Entity Framework](./entity-framework) for details.
+
+### Keeping a custom include name
+
+If saved queries use another include field, such as `@segment:active`, rename it with a visitor that runs before includes are expanded:
+
+```csharp
+public sealed class SegmentIncludeVisitor : QueryVisitor
+{
+    protected override QueryNode Visit(FieldQueryNode node, IQueryVisitorContext context)
+    {
+        if (node.Field == "@segment")
+            node.Field = "@include";
+
+        return base.Visit(node, context);
+    }
+}
+
+var parser = new EntityFrameworkQueryParser(c =>
+{
+    c.AddQueryVisitor(new SegmentIncludeVisitor(), priority: -1);
+    c.IncludeResolver = async (name, context, token) => RenameSegments(await LoadSegmentAsync(name, token));
+});
+
+// The visitor doesn't see the text of nested includes, so rename them as they're loaded.
+static string? RenameSegments(string? query)
+{
+    if (query is null)
+        return null;
+
+    var document = LuceneQuery.Parse(query).Document;
+    new SegmentIncludeVisitor().Accept(document, new QueryVisitorContext());
+    return QueryStringBuilder.ToQueryString(document);
+}
+```
 
 ## Validation
 

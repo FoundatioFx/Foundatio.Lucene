@@ -133,7 +133,7 @@ c.SetDefaultFields(["Name", "Title", "Company.Name"], SearchOperator.StartsWith)
 
 The operator applies to plain terms and phrases on string default fields; explicit wildcards (`jo*`, `j?hn`) keep their meaning. Default fields whose type can't hold the value are skipped, so `30` with default fields `Name` and `Age` searches both while `john` searches only `Name`; a value that fits none of them is an error. An empty phrase (`""`) matches nothing. Default fields may use aliases. A query with fieldless terms and no default fields is an error.
 
-A `SearchTokenizer` can rewrite the term for each default field, for example to normalize phone numbers. The field matches any token, and blank tokens never match:
+A `SearchTokenizer` can rewrite the term for each default field, for example to normalize phone numbers. It runs for default fields of every type. The field matches any token, blank tokens never match (so an empty list skips the field), and tokens that don't fit a non-string field are ignored:
 
 ```csharp
 c.UseSearchTokenizer(term =>
@@ -208,6 +208,12 @@ An entry is either a declaring type and property (`Employee.Name`), which applie
 
 The search condition is always a single quoted phrase. Double quotes and `*` in the user's text become word separators, so the text can't close the phrase or add operators like `OR` or `NEAR`. Full-text search requires the `Microsoft.EntityFrameworkCore.SqlServer` provider and a full-text index on the column.
 
+`CONTAINS` matches words, so `name:john` also finds "John Doe", and it only sees rows that SQL Server has added to the full-text index, which happens shortly after they're saved. For fields that are searched for an exact value, such as account numbers, set `MatchFullTextFieldsExactly`: a term or phrase on a named field then uses `=` and an ordinary index, while prefixes (`name:jo*`) and terms without a field still use full-text search.
+
+```csharp
+c.MatchFullTextFieldsExactly = true;
+```
+
 ## Regular expressions
 
 Regular expression queries (`name:/jo.*/`) are rejected by default: most databases can't translate them, and evaluating them in .NET risks catastrophic backtracking. If your database supports them, supply the translation:
@@ -234,7 +240,7 @@ static Expression? DataValueBuilder(CustomFieldContext context)
     bool missing = context.Node is Foundatio.Lucene.Ast.MissingNode;
     var row = Expression.Parameter(typeof(DataValue), "dv");
     var member = Expression.Property(row, column);
-    var predicate = missing ? Expression.NotEqual(member, Expression.Constant(null, member.Type)) : context.BuildDefault(member);
+    var predicate = missing ? context.BuildDefault(member, new Foundatio.Lucene.Ast.ExistsNode()) : context.BuildDefault(member);
     var body = Expression.AndAlso(
         Expression.Equal(Expression.Property(row, nameof(DataValue.DataDefinitionId)), context.Parameterize(definitionId)),
         predicate);
@@ -258,7 +264,7 @@ var tenantOptions = new EntityFrameworkQueryOptions
 var contacts = await db.Contacts.Where("age:>=30 AND city:New*", parser, tenantOptions).ToListAsync();
 ```
 
-`BuildDefault(member)` applies the query node to any member — terms, phrases, wildcards, ranges, dates, and `_exists_` — using the member's type to convert values, so a custom field supports the whole syntax. `Parameterize` supplies values as SQL parameters. The builder receives the node (`context.Node`) and the object that declares the field (`context.Instance`); negation and boolean logic are applied around what it returns. A custom field with the same name as a model field replaces it. For a term without a field, `BuildDefault` matches nothing when the value doesn't fit the member, so a word can be searched in default fields that include a numeric custom field.
+`BuildDefault(member)` applies the query node to any member — terms, phrases, wildcards, ranges, dates, and `_exists_` — using the member's type to convert values, so a custom field supports the whole syntax. `BuildDefault(member, node)` does the same for another node, for example one that a visitor collected so that several clauses apply to the same related row. `Parameterize` supplies values as SQL parameters. The builder receives the node (`context.Node`) and the object that declares the field (`context.Instance`); negation and boolean logic are applied around what it returns. A custom field with the same name as a model field replaces it. For a term without a field, `BuildDefault` matches nothing when the value doesn't fit the member, so a word can be searched in default fields that include a numeric custom field.
 
 A visitor can also replace the predicate for any node, which is handy for special syntax:
 
@@ -352,6 +358,6 @@ Every value is supplied through a parameter (`DECLARE @Value ...` in `ToQueryStr
 - Unknown fields and values that don't fit the field type are errors instead of passing through or producing empty output.
 - Lucene boolean semantics and operator precedence (see [Migrating from Foundatio.Parsers](./migrating-from-parsers#behavior-changes)): `a OR -b` means a and not b.
 - Field groups (`name:(a OR b)`), open-ended ranges (`[* TO 5]`), rounding (`now/d`), and date rounding (`>2024-01-01` starts on January 2) work.
-- Terms on full-text fields use `CONTAINS` whether or not they have a field; `Contains` searches on full-text fields use the prefix term `"john*"` (a leading `*` never matched anything more); advanced wildcards on full-text fields fall back to `LIKE` instead of being rejected.
+- Terms on full-text fields use `CONTAINS` whether or not they have a field (set `MatchFullTextFieldsExactly` to keep `=` for terms with a field); `Contains` searches on full-text fields use the prefix term `"john*"` (a leading `*` never matched anything more); advanced wildcards on full-text fields fall back to `LIKE` instead of being rejected.
 - Sorting is supported.
 - Paths may revisit an entity type (`manager.manager.name`), bounded by `MaxFieldDepth`.
